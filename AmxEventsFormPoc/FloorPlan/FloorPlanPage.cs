@@ -23,6 +23,12 @@ public sealed class FloorPlanPage : UserControl
     private static readonly SKColor Ink = new(70, 70, 70);
 
     private readonly FloorPlanRepository _repo;
+    // Who's logged on: viewing needs nobody, changing the plan needs an Engineer.
+    private readonly PlanAccess _access;
+    // Every Plan menu item that changes the plan, enabled only for an Engineer.
+    private readonly List<ToolStripItem> _editItems = new();
+    private ToolStripItem _accountsItem = null!;
+    private ToolStripItem _passwordItem = null!;
     private PanelConfig? _config;
     private Dictionary<string, PanelDevice> _devices = new();
     private Dictionary<(int, int, int), PanelDevice> _byAmxPoint = new();
@@ -49,6 +55,7 @@ public sealed class FloorPlanPage : UserControl
     private readonly ToolStripButton _editButton = new("Edit") { CheckOnClick = true, Checked = true, ToolTipText = "Drag devices from the list onto the plan, and move them" };
     private readonly ToolStripButton _gridButton = new("Grid on") { CheckOnClick = true, Checked = true, Enabled = false, ToolTipText = "Show or hide the drawing’s grid lines" };
     private readonly ToolStripButton _followButton = new("Follow alarms") { CheckOnClick = true, Checked = true, ToolTipText = "Zoom to a device and open its details when it goes into alarm" };
+    private readonly ToolStripButton _logOnButton = new("Log on") { ToolTipText = "Log on to change the floor plans" };
     private readonly ToolStripButton _undockButton = new("Undock") { ToolTipText = "Open the plan in its own window, for a second screen" };
     private readonly ToolStripLabel _status = new() { ForeColor = Color.DimGray };
     private readonly SplitContainer _split = new() { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1, SplitterWidth = 5 };
@@ -80,6 +87,8 @@ public sealed class FloorPlanPage : UserControl
     public FloorPlanPage(FloorPlanRepository repo)
     {
         _repo = repo;
+        _access = new PlanAccess(repo);
+        _access.Changed += ApplyAccess;
         Dock = DockStyle.Fill;
         BuildToolbar();
         BuildList();
@@ -109,6 +118,7 @@ public sealed class FloorPlanPage : UserControl
         }
         VisibleChanged += (_, _) => SetSplit();
         _split.SizeChanged += (_, _) => SetSplit();
+        ApplyAccess();
     }
 
     // Loads the saved floors, symbol map and the last panel configuration. Call once
@@ -248,22 +258,34 @@ public sealed class FloorPlanPage : UserControl
     private void BuildToolbar()
     {
         var plan = new ToolStripDropDownButton("Plan");
-        plan.DropDownItems.Add("Open floor plan...", null, async (_, _) => await OpenDrawingAsync());
-        plan.DropDownItems.Add("Replace drawing for this floor...", null, async (_, _) => await ReplaceDrawingAsync());
-        plan.DropDownItems.Add("Import panel configuration (SKF or NCF)...", null, async (_, _) => await ImportConfigAsync());
+        // A plan-changing item: disabled unless an Engineer is logged on, and checked
+        // again when clicked (the log-off timer can fire with the menu open).
+        void Edit(string text, Func<Task> action) =>
+            _editItems.Add(plan.DropDownItems.Add(text, null, async (_, _) =>
+            {
+                if (RequireEdit()) await action();
+            }));
+        void EditSync(string text, Action action) => Edit(text, () => { action(); return Task.CompletedTask; });
+
+        Edit("Open floor plan...", OpenDrawingAsync);
+        Edit("Replace drawing for this floor...", ReplaceDrawingAsync);
+        Edit("Import panel configuration (SKF or NCF)...", ImportConfigAsync);
         plan.DropDownItems.Add(new ToolStripSeparator());
-        plan.DropDownItems.Add("New floor from an area of this drawing", null, (_, _) => StartAreaFloor());
-        plan.DropDownItems.Add("Crop floor to view", null, async (_, _) => await CropToViewAsync());
-        plan.DropDownItems.Add("Show the whole drawing again", null, async (_, _) => await UncropAsync());
-        plan.DropDownItems.Add("Rotate floor clockwise", null, async (_, _) => await RotateFloorAsync(clockwise: true));
-        plan.DropDownItems.Add("Rotate floor anticlockwise", null, async (_, _) => await RotateFloorAsync(clockwise: false));
-        plan.DropDownItems.Add("Rename floor...", null, (_, _) => RenameFloor());
-        plan.DropDownItems.Add("Remove this floor", null, (_, _) => RemoveFloor());
-        plan.DropDownItems.Add("Remove floors...", null, (_, _) => RemoveFloors());
-        plan.DropDownItems.Add("Remove all floors...", null, (_, _) => RemoveFloors(all: true));
+        EditSync("New floor from an area of this drawing", StartAreaFloor);
+        Edit("Crop floor to view", CropToViewAsync);
+        Edit("Show the whole drawing again", UncropAsync);
+        Edit("Rotate floor clockwise", () => RotateFloorAsync(clockwise: true));
+        Edit("Rotate floor anticlockwise", () => RotateFloorAsync(clockwise: false));
+        EditSync("Rename floor...", RenameFloor);
+        EditSync("Remove this floor", RemoveFloor);
+        EditSync("Remove floors...", () => RemoveFloors());
+        EditSync("Remove all floors...", () => RemoveFloors(all: true));
         plan.DropDownItems.Add(new ToolStripSeparator());
-        plan.DropDownItems.Add("Layers...", null, (_, _) => ChooseLayers());
-        plan.DropDownItems.Add("AMX node offset...", null, (_, _) => SetNodeOffset());
+        EditSync("Layers...", ChooseLayers);
+        EditSync("AMX node offset...", SetNodeOffset);
+        plan.DropDownItems.Add(new ToolStripSeparator());
+        _accountsItem = plan.DropDownItems.Add("Accounts...", null, (_, _) => ManageAccounts());
+        _passwordItem = plan.DropDownItems.Add("Change my password...", null, (_, _) => ChangeOwnPassword());
 
         var fit = new ToolStripButton("Fit") { ToolTipText = "Show the whole floor" };
         fit.Click += (_, _) => _canvas.AnimateFit();
@@ -276,14 +298,16 @@ public sealed class FloorPlanPage : UserControl
         {
             if (_floorBox.SelectedItem is PlanFloor f && f.Id != _floor?.Id) await ShowFloorAsync(f);
         };
-        _editButton.CheckedChanged += (_, _) => _canvas.AllowEdit = _editButton.Checked;
+        _editButton.CheckedChanged += (_, _) => _canvas.AllowEdit = _editButton.Checked && _access.CanEdit;
         _undockButton.Click += (_, _) => UndockRequested?.Invoke();
         _undockButton.Alignment = ToolStripItemAlignment.Right;
+        _logOnButton.Click += (_, _) => LogOnOrOff();
+        _logOnButton.Alignment = ToolStripItemAlignment.Right;
 
         _tools.Items.AddRange(new ToolStripItem[]
         {
             plan, new ToolStripSeparator(), new ToolStripLabel("Floor"), _floorBox, fit, zoomIn, zoomOut, _gridButton,
-            new ToolStripSeparator(), _editButton, _followButton, _undockButton, new ToolStripSeparator(), _status,
+            new ToolStripSeparator(), _editButton, _followButton, _undockButton, _logOnButton, new ToolStripSeparator(), _status,
         });
     }
 
@@ -893,6 +917,7 @@ public sealed class FloorPlanPage : UserControl
 
     private async void OnAreaDefined(SKRect area)
     {
+        if (!RequireEdit()) return;
         if (_plan == null || _floor == null) return;
         var name = Microsoft.VisualBasic.Interaction.InputBox("Name for this floor:", "New floor", "Level " + (_floors.Count));
         if (string.IsNullOrWhiteSpace(name)) { SetStatus(""); return; }
@@ -1042,6 +1067,83 @@ public sealed class FloorPlanPage : UserControl
 
     private void SetStatus(string text) => _status.Text = text;
 
+    // ----------------------------------------------------------------- access
+
+    // True if an Engineer is logged on; otherwise says why in the status bar.
+    private bool RequireEdit()
+    {
+        if (_access.CanEdit) return true;
+        SetStatus("Log on as an Engineer to change the floor plan.");
+        return false;
+    }
+
+    // Shows only what the logged-on role can use.  Viewing (floors, zoom, follow
+    // alarms, device details, grid) is open to everyone.
+    private void ApplyAccess()
+    {
+        bool edit = _access.CanEdit;
+        foreach (var item in _editItems) item.Enabled = edit;
+        _accountsItem.Visible = _access.CanManageUsers;
+        _passwordItem.Visible = _access.CurrentUser != null;
+        _editButton.Enabled = edit;
+        _editButton.Checked = edit;   // logged on to edit, so straight into editing
+        _canvas.AllowEdit = edit && _editButton.Checked;
+        _sSymbol.Enabled = edit;
+        _sRemove.Visible = edit;
+        _logOnButton.Text = _access.CurrentUser is { } u ? $"Log off {u.Name} ({u.Role})" : "Log on";
+        _logOnButton.ToolTipText = _access.CurrentUser != null
+            ? $"Logs off automatically after {_access.IdleLogOff.TotalMinutes:0} minutes without use"
+            : "Log on to change the floor plans";
+        if (_slideKey != null && _slide.Width > 0) ShowSlideOut(_slideKey, animate: false);
+    }
+
+    private void LogOnOrOff()
+    {
+        if (_access.CurrentUser != null)
+        {
+            var name = _access.CurrentUser.Name;
+            _access.LogOff();
+            SetStatus($"{name} logged off.");
+            return;
+        }
+
+        if (!_access.HasAccounts)
+        {
+            // First use: the account made here is the Administrator, then logged on.
+            using var setup = new AccountDialog(AccountDialog.Mode.FirstAccount)
+            {
+                Submit = d => _access.AddUser(d.UserName, d.Password, PlanRole.Administrator)
+                              ?? (_access.LogOn(d.UserName, d.Password) ? null : "Could not log on with the new account."),
+            };
+            if (setup.ShowDialog(FindForm()) == DialogResult.OK)
+                SetStatus($"Administrator account {setup.UserName} set up and logged on.  Plan > Accounts adds the engineers.");
+            return;
+        }
+
+        using var dlg = new AccountDialog(AccountDialog.Mode.LogOn)
+        {
+            Submit = d => _access.LogOn(d.UserName, d.Password) ? null : "That name and password don’t match an account.",
+        };
+        if (dlg.ShowDialog(FindForm()) == DialogResult.OK) SetStatus($"{_access.CurrentUser!.Name} logged on.");
+    }
+
+    private void ManageAccounts()
+    {
+        if (!_access.CanManageUsers) { SetStatus("Log on as an Administrator to manage accounts."); return; }
+        using var dlg = new AccountsDialog(_access);
+        dlg.ShowDialog(FindForm());
+    }
+
+    private void ChangeOwnPassword()
+    {
+        if (_access.CurrentUser is not { } u) return;
+        using var dlg = new AccountDialog(AccountDialog.Mode.ChangePassword, u.Name)
+        {
+            Submit = d => _access.SetPassword(u.Name, d.Password),
+        };
+        if (dlg.ShowDialog(FindForm()) == DialogResult.OK) SetStatus("Password changed.");
+    }
+
     // ------------------------------------------------------------- device list
 
     private void BuildList()
@@ -1052,7 +1154,7 @@ public sealed class FloorPlanPage : UserControl
         _list.RetrieveVirtualItem += (_, e) => e.Item = ListItem(_listRows[e.ItemIndex]);
         _list.ItemDrag += (_, e) =>
         {
-            if (_list.SelectedIndices.Count == 0 || !_editButton.Checked) return;
+            if (_list.SelectedIndices.Count == 0 || !_editButton.Checked || !_access.CanEdit) return;
             var d = _listRows[_list.SelectedIndices[0]];
             _list.DoDragDrop(new DataObject(PlanCanvas.DragFormat, d.Key), DragDropEffects.Copy);
         };
@@ -1160,6 +1262,7 @@ public sealed class FloorPlanPage : UserControl
 
     private void OnDeviceDropped(string key, float x, float y)
     {
+        if (!RequireEdit()) return;
         if (_floor == null || _plan == null || !_devices.TryGetValue(key, out var d)) return;
         var placed = new PlacedDevice(_floor.Id, d.Node, d.Loop, d.Address, x + _plan.OriginX, y + _plan.OriginY);
         _repo.PlaceDevice(placed);
@@ -1171,6 +1274,8 @@ public sealed class FloorPlanPage : UserControl
 
     private void OnDeviceMoved(string key, float x, float y)
     {
+        // Logged off mid-drag: put the device back where it was saved.
+        if (!RequireEdit()) { RefreshCanvasItems(); return; }
         if (_floor == null || _plan == null || !_placed.TryGetValue(key, out var p)) return;
         var moved = p with { FloorId = _floor.Id, X = x + _plan.OriginX, Y = y + _plan.OriginY };
         _repo.PlaceDevice(moved);
@@ -1208,6 +1313,7 @@ public sealed class FloorPlanPage : UserControl
         _sSymbol.SelectionChangeCommitted += (_, _) =>
         {
             if (_slideKey == null || !_devices.TryGetValue(_slideKey, out var d) || _sSymbol.SelectedItem is not SymbolChoice c) return;
+            if (!RequireEdit()) { ShowSlideOut(_slideKey, animate: false); return; }
             // One choice sets the symbol for every device with this panel device code,
             // so the site's symbols are mapped in a handful of clicks.
             _symbolMap[d.SymbolCode] = c.Symbol;
@@ -1218,7 +1324,7 @@ public sealed class FloorPlanPage : UserControl
         _sClose.Click += (_, _) => HideSlideOut();
         _sRemove.Click += (_, _) =>
         {
-            if (_slideKey == null || !_devices.TryGetValue(_slideKey, out var d)) return;
+            if (_slideKey == null || !_devices.TryGetValue(_slideKey, out var d) || !RequireEdit()) return;
             _repo.RemoveDevice(d.Node, d.Loop, d.Address);
             _placed.Remove(_slideKey);
             RefreshCanvasItems();
@@ -1277,7 +1383,7 @@ public sealed class FloorPlanPage : UserControl
         _sSymbol.SelectedItem = _sSymbol.Items.Cast<SymbolChoice>().First(c => c.Symbol == symbol);
         int sameCode = _devices.Values.Count(x => x.SymbolCode == d.SymbolCode);
         _sSymbolNote.Text = $"Applies to all {sameCode:N0} devices with {d.Format} device code {d.DeviceId}.";
-        _sRemove.Visible = _placed.ContainsKey(key);
+        _sRemove.Visible = _placed.ContainsKey(key) && _access.CanEdit;
 
         _sEvents.Items.Clear();
         if (_recent.TryGetValue(key, out var events))
@@ -1316,7 +1422,7 @@ public sealed class FloorPlanPage : UserControl
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _slideTimer.Dispose();
+        if (disposing) { _slideTimer.Dispose(); _access.Dispose(); }
         base.Dispose(disposing);
     }
 }

@@ -98,6 +98,12 @@ public sealed class FloorPlanRepository : IDisposable
                 Key   TEXT PRIMARY KEY,
                 Value TEXT NOT NULL
             );
+            -- Floor plan accounts (PlanAccess): a salted PBKDF2 hash, never the password.
+            CREATE TABLE IF NOT EXISTS PlanUsers (
+                Name         TEXT PRIMARY KEY COLLATE NOCASE,
+                Role         INTEGER NOT NULL,
+                PasswordHash TEXT NOT NULL
+            );
             """);
         AddColumnIfMissing("PlanFloors", "Page", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("PlanFloors", "FileHash", "TEXT NOT NULL DEFAULT ''");
@@ -229,6 +235,61 @@ public sealed class FloorPlanRepository : IDisposable
         cmd.Parameters.AddWithValue("$c", code);
         cmd.Parameters.AddWithValue("$s", symbol.ToString());
         cmd.ExecuteNonQuery();
+    }
+
+    // ------------------------------------------------------------------ users
+
+    public int CountUsers() => Convert.ToInt32(Scalar("SELECT COUNT(*) FROM PlanUsers"));
+
+    public int CountAdministrators() =>
+        Convert.ToInt32(Scalar($"SELECT COUNT(*) FROM PlanUsers WHERE Role = {(int)PlanRole.Administrator}"));
+
+    public List<PlanUser> GetUsers()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT Name, Role FROM PlanUsers ORDER BY Name COLLATE NOCASE";
+        using var r = cmd.ExecuteReader();
+        var list = new List<PlanUser>();
+        while (r.Read()) list.Add(new PlanUser(r.GetString(0), (PlanRole)r.GetInt32(1)));
+        return list;
+    }
+
+    // The account as stored (name in its saved case), or null if there's none.
+    public (string Name, PlanRole Role, string Hash)? GetUserHash(string name)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT Name, Role, PasswordHash FROM PlanUsers WHERE Name = $n";
+        cmd.Parameters.AddWithValue("$n", name);
+        using var r = cmd.ExecuteReader();
+        return r.Read() ? (r.GetString(0), (PlanRole)r.GetInt32(1), r.GetString(2)) : null;
+    }
+
+    public void SaveUser(string name, PlanRole role, string passwordHash)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO PlanUsers (Name, Role, PasswordHash) VALUES ($n, $r, $h)
+            ON CONFLICT (Name) DO UPDATE SET Role=$r, PasswordHash=$h;
+            """;
+        cmd.Parameters.AddWithValue("$n", name);
+        cmd.Parameters.AddWithValue("$r", (int)role);
+        cmd.Parameters.AddWithValue("$h", passwordHash);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void DeleteUser(string name)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "DELETE FROM PlanUsers WHERE Name = $n";
+        cmd.Parameters.AddWithValue("$n", name);
+        cmd.ExecuteNonQuery();
+    }
+
+    private object? Scalar(string sql)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar();
     }
 
     // ---------------------------------------------------------------- settings
