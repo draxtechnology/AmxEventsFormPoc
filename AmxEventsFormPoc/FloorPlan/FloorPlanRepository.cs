@@ -188,10 +188,21 @@ public sealed class FloorPlanRepository : IDisposable
         return list;
     }
 
+    // Many placements in one transaction (an AMX import places thousands).
+    public void PlaceDevices(IEnumerable<PlacedDevice> devices)
+    {
+        using var tx = _connection.BeginTransaction();
+        foreach (var d in devices) PlaceDevice(d, tx);
+        tx.Commit();
+    }
+
     // A device sits on one floor at a time: placing it again moves it.
-    public void PlaceDevice(PlacedDevice d)
+    public void PlaceDevice(PlacedDevice d) => PlaceDevice(d, null);
+
+    private void PlaceDevice(PlacedDevice d, SqliteTransaction? tx)
     {
         using var cmd = _connection.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = """
             INSERT INTO PlanDevices (Node, Loop, Address, FloorId, X, Y) VALUES ($n, $l, $a, $f, $x, $y)
             ON CONFLICT (Node, Loop, Address) DO UPDATE SET FloorId=$f, X=$x, Y=$y;

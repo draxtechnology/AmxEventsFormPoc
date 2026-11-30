@@ -13,7 +13,7 @@ namespace AmxEventsFormPoc.FloorPlan;
 // sub-address — so a configuration's points are grouped on these three numbers.
 public sealed class PanelDevice
 {
-    public string Format { get; init; } = "";   // "SKF" or "NCF": device codes differ between them
+    public string Format { get; init; } = "";   // "SKF", "NCF" or "AMX": device codes differ between them
     public int Node { get; init; }
     public int Loop { get; init; }
     public int Address { get; init; }
@@ -54,10 +54,14 @@ public sealed class PanelConfig
 
     public static string FileFilter => "Advanced panel configuration (*.skf; *.ncf)|*.skf;*.ncf";
 
-    public static PanelConfig Load(string path) =>
-        Path.GetExtension(path).Equals(".ncf", StringComparison.OrdinalIgnoreCase)
-            ? NcfReader.Load(path)
-            : LoadSkf(path);
+    // An AMX backup (.amx) is accepted too: its devices come from the symbols on
+    // its graphics pages (Plan > Import AMX backup).
+    public static PanelConfig Load(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".ncf" => NcfReader.Load(path),
+        ".amx" => AmxBackup.Load(path).ToConfig(),
+        _ => LoadSkf(path),
+    };
 
     // The file name usually names the site; used when the configuration doesn't.
     internal static string SiteFromFileName(string path) => Path.GetFileNameWithoutExtension(path).Trim();

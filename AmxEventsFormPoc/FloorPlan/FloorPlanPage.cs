@@ -270,6 +270,7 @@ public sealed class FloorPlanPage : UserControl
         Edit("Open floor plan...", OpenDrawingAsync);
         Edit("Replace drawing for this floor...", ReplaceDrawingAsync);
         Edit("Import panel configuration (SKF or NCF)...", ImportConfigAsync);
+        Edit("Import AMX backup...", ImportAmxBackupAsync);
         plan.DropDownItems.Add(new ToolStripSeparator());
         EditSync("New floor from an area of this drawing", StartAreaFloor);
         Edit("Crop floor to view", CropToViewAsync);
@@ -459,6 +460,11 @@ public sealed class FloorPlanPage : UserControl
         if (_floor == null || _plan == null) { SetStatus("Open a floor plan first."); return; }
         var floor = _floor;
         var oldPlan = _plan;
+        if (ImagePlan.Handles(floor.DwgPath))
+        {
+            SetStatus("This floor came from an AMX backup: import the newer backup to update it.");
+            return;
+        }
         bool pdf = IsPdf(floor.DwgPath);
 
         using var dlg = new OpenFileDialog
@@ -721,8 +727,8 @@ public sealed class FloorPlanPage : UserControl
         UseWaitCursor = true;
         try
         {
-            IPlanSource plan = IsPdf(path)
-                ? await Task.Run(() => PdfPlan.Load(path, page, rotation))
+            IPlanSource plan = IsPdf(path) ? await Task.Run(() => PdfPlan.Load(path, page, rotation))
+                : ImagePlan.Handles(path) ? await Task.Run(() => ImagePlan.Load(path))
                 : await Task.Run(() => DwgPlan.Load(path));
             _planCache[key] = plan;
             _planCacheOrder.Insert(0, key);
@@ -770,7 +776,7 @@ public sealed class FloorPlanPage : UserControl
         SKRect? crop = floor.HasCrop
             ? new SKRect((float)(floor.CropLeft!.Value - plan.OriginX), (float)(floor.CropBottom!.Value - plan.OriginY),
                          (float)(floor.CropRight!.Value - plan.OriginX), (float)(floor.CropTop!.Value - plan.OriginY))
-            : IsPdf(floor.DwgPath) ? null
+            : IsPdf(floor.DwgPath) || ImagePlan.Handles(floor.DwgPath) ? null
             // A DWG floor without its own crop is drawn only within the plan area Fit
             // shows: legends, title blocks and stray annotation outside it (Level 00's
             // legend) don't appear when zooming out.
@@ -814,7 +820,7 @@ public sealed class FloorPlanPage : UserControl
         _gridButton.Checked = grid.Count == 0 || grid.Any(n => !(_floor?.HiddenLayers.Contains(n) ?? false));
         // A PDF has no layers, so its grid lines can't be told apart from the rest.
         _gridButton.ToolTipText = grid.Count > 0 ? "Show or hide the drawing’s grid lines"
-            : _plan?.Layers.Count == 0 ? "A PDF has no layers, so its grid lines can’t be switched off"
+            : _plan?.Layers.Count == 0 ? "A PDF or picture has no layers, so its grid lines can’t be switched off"
             : "This drawing has no grid layers";
         GridButtonText();
         _updatingGrid = false;
@@ -1015,7 +1021,7 @@ public sealed class FloorPlanPage : UserControl
         if (_plan == null || _floor == null) return;
         if (_plan.Layers.Count == 0)
         {
-            MessageBox.Show(this, "A PDF has no layers to switch on or off.", "Layers", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "A PDF or picture has no layers to switch on or off.", "Layers", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         using var form = new Form
@@ -1255,7 +1261,125 @@ public sealed class FloorPlanPage : UserControl
     private void RebuildAmxIndex()
     {
         _byAmxPoint = new();
-        foreach (var d in _devices.Values) _byAmxPoint[(d.Node + _nodeOffset, d.Loop, d.Address)] = d;
+        foreach (var d in _devices.Values) _byAmxPoint[(d.Node + NodeOffsetFor(d), d.Loop, d.Address)] = d;
+    }
+
+    // Devices read from an AMX backup already carry AMX node numbers; the offset is
+    // for panel configurations, whose nodes are the panels' own network addresses.
+    private int NodeOffsetFor(PanelDevice d) => d.Format == "AMX" ? 0 : _nodeOffset;
+
+    // ------------------------------------------------------------- AMX import
+
+    // Plan > Import AMX backup: brings an existing AMX site across.  Each graphics
+    // page with devices on it becomes a floor (its background picture copied out of
+    // the backup), each device is placed where AMX shows it, and the device list
+    // becomes the backup's devices.  A device AMX shows on several pages (a zone chart
+    // and a floor plan) is placed on the page with the most single-device symbols,
+    // which is the detailed floor.  Symbols covering a whole zone aren't placed.
+    // Floors already imported from the same picture are reused, not duplicated.
+    private async Task ImportAmxBackupAsync()
+    {
+        using var dlg = new OpenFileDialog { Filter = "AMX backup (*.amx)|*.amx", Title = "Import AMX backup" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        await ImportAmxBackupAsync(dlg.FileName, confirm: true);
+    }
+
+    // The import itself, given the file; `confirm` false skips the summary question
+    // (tests and the screenshot harness drive it this way).
+    internal async Task ImportAmxBackupAsync(string path, bool confirm)
+    {
+        if (!RequireEdit()) return;
+        SetStatus("Reading " + Path.GetFileName(path) + "...");
+        UseWaitCursor = true;
+        AmxBackup backup;
+        try { backup = await Task.Run(() => AmxBackup.Load(path)); }
+        catch (Exception ex) { SetStatus("Could not read the AMX backup: " + ex.Message); return; }
+        finally { UseWaitCursor = false; }
+
+        // Where each device goes: the page with the most single-device symbols.
+        var detail = backup.Pages.ToDictionary(p => p.Number, p => p.Symbols.Count(s => s.Devices.Count == 1));
+        var spot = new Dictionary<AmxBackup.Device, (AmxBackup.Page Page, AmxBackup.Symbol Symbol)>();
+        foreach (var page in backup.Pages)
+            foreach (var s in page.Symbols.Where(s => s.Devices.Count == 1))
+            {
+                var d = s.Devices[0];
+                if (!spot.TryGetValue(d, out var cur) || detail[page.Number] > detail[cur.Page.Number])
+                    spot[d] = (page, s);
+            }
+        var pages = spot.Values.Select(v => v.Page).Distinct().OrderBy(p => p.Number).ToList();
+        if (pages.Count == 0) { SetStatus($"{Path.GetFileName(path)} has no devices on its graphics pages."); return; }
+
+        int deviceCount = backup.Pages.SelectMany(p => p.Symbols).SelectMany(s => s.Devices).Distinct().Count();
+        if (confirm && MessageBox.Show(this,
+                $"{Path.GetFileName(path)}: {backup.Pages.Count} graphics pages, {pages.Count} of them with devices on.\n\n" +
+                $"Those {pages.Count} pages become floors (their pictures copied out of the backup), and {spot.Count:N0} devices are placed where AMX shows them.\n\n" +
+                $"The device list switches to the backup’s {deviceCount:N0} devices.  Floors already set up are kept.",
+                "Import AMX backup", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) { SetStatus(""); return; }
+
+        // Pictures go next to the database, in a folder per backup.
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AmxEventsFormPoc", "AmxImport", Path.GetFileNameWithoutExtension(path));
+        SetStatus("Copying the page pictures out of the backup...");
+        UseWaitCursor = true;
+        List<(AmxBackup.Page Page, string File, string Hash, int Height)> extracted;
+        try
+        {
+            extracted = await Task.Run(() => pages.Select(p =>
+            {
+                var file = AmxBackup.ExtractBackground(path, p.Background, folder);
+                using var codec = SKCodec.Create(file) ?? throw new InvalidDataException("Unreadable picture " + p.Background);
+                return (p, file, FileHash(file), codec.Info.Height);
+            }).ToList());
+        }
+        catch (Exception ex) { SetStatus("Could not copy the pictures: " + ex.Message); return; }
+        finally { UseWaitCursor = false; }
+
+        // A page's name: the label most used by the symbols that link to it ("Harrison
+        // Building"), else its picture's file name ("EU-IC-Grd-Left").
+        var named = backup.Pages.SelectMany(p => p.Symbols)
+            .Where(s => s.LinkPage > 0 && s.Label.Length > 0 && s.Label.All(c => c >= ' ' && c < 127) && !s.Label.StartsWith('"')
+                        && !AmxBackup.ZoneLabel.IsMatch(s.Label))   // zone labels name a zone, not the page
+            .GroupBy(s => s.LinkPage)
+            .ToDictionary(g => g.Key, g => g.GroupBy(s => s.Label.Trim()).OrderByDescending(x => x.Count()).First().Key);
+
+        var known = await KnownFloorsAsync();
+        var floorFor = new Dictionary<int, (PlanFloor Floor, int Height)>();
+        int added = 0, reused = 0;
+        foreach (var (page, file, hash, height) in extracted)
+        {
+            var floor = known.FirstOrDefault(f => f.FileHash.Equals(hash, StringComparison.OrdinalIgnoreCase));
+            if (floor != null) { reused++; floor.DwgPath = file; _repo.SaveFloor(floor); }
+            else
+            {
+                var name = named.TryGetValue(page.Number, out var n) ? $"{n} (page {page.Number})" : Path.GetFileNameWithoutExtension(page.Background);
+                floor = new PlanFloor { Name = UniqueFloorName(name), DwgPath = file, FileHash = hash };
+                _repo.SaveFloor(floor);
+                known.Add(floor);
+                added++;
+            }
+            floorFor[page.Number] = (floor, height);
+        }
+
+        // The device list first, so the placements have devices to show.
+        if (await LoadConfigAsync(path)) _repo.SetSetting("ConfigPath", path);
+
+        // Placed at the symbol's centre: AMX measures y down from the top of the
+        // picture, the plan measures it up from the bottom.
+        var placements = spot.Select(kv =>
+        {
+            var (floor, height) = floorFor[kv.Value.Page.Number];
+            return new PlacedDevice(floor.Id, kv.Key.Node, kv.Key.Loop, kv.Key.Address,
+                kv.Value.Symbol.CentreX, height - kv.Value.Symbol.CentreY);
+        }).ToList();
+        await Task.Run(() => _repo.PlaceDevices(placements));
+        _placed = _repo.GetPlacedDevices().ToDictionary(p => p.Key);
+
+        RefreshFloorBox();
+        FilterList();
+        var first = floorFor.Values.Select(v => v.Floor).OrderByDescending(f => _placed.Values.Count(p => p.FloorId == f.Id)).First();
+        await ShowFloorAsync(first);
+        SetStatus($"Imported {Path.GetFileName(path)}: {added} floors added" + (reused > 0 ? $", {reused} updated" : "") +
+                  $", {placements.Count:N0} devices placed.  Symbols start unassigned: pick one per AMX symbol number in a device’s details.");
     }
 
     // -------------------------------------------------------------- placement
@@ -1372,7 +1496,7 @@ public sealed class FloorPlanPage : UserControl
         _sState.ForeColor = state is DeviceState.Alarm or DeviceState.Disabled ? Color.White : Color.Black;
 
         _sDetails.Text =
-            $"AMX point   N{d.Node + _nodeOffset} L{d.Loop} D{d.Address}\n" +
+            $"AMX point   N{d.Node + NodeOffsetFor(d)} L{d.Loop} D{d.Address}\n" +
             $"Panel       {d.Node}  {d.NodeName}\n" +
             $"Zone        {d.Zone}  {d.ZoneText}\n" +
             $"Type        {DeviceTypeText(d)}\n" +
