@@ -12,6 +12,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- AMX's own fire sound (S00014 "Fire Siren"), from Mike 2026-12-01: the default fire alarm sound. -->
+    <EmbeddedResource Include="Sounds\AmxFire.wav" LogicalName="AmxFire.wav" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Same MQTTnet version DraxView.csproj pins, so both speak the identical dialect. -->
     <PackageReference Include="ACadSharp" Version="3.8.35" />
     <PackageReference Include="Docnet.Core" Version="2.6.0" />

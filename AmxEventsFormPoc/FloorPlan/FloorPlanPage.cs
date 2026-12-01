@@ -84,6 +84,9 @@ public sealed class FloorPlanPage : UserControl
     private readonly Button _sClose = new() { Text = "Close", Width = 80 };
     private readonly Button _sRemove = new() { Text = "Remove from plan", Width = 130 };
 
+    // Who's logged on, for the rest of the app: Engineer > Alarm sounds needs an Engineer too.
+    public PlanAccess Access => _access;
+
     public FloorPlanPage(FloorPlanRepository repo)
     {
         _repo = repo;

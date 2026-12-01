@@ -69,6 +69,13 @@ public partial class MainForm : Form
     //     window docks it back. ---
     private FloorPlanRepository _planRepo = null!;
     private FloorPlanPage _planPage = null!;
+    // Sounds at the desk for fire, pre-alarm, faults and resets (Services/AlarmSounds.cs).
+    private AlarmSounds _sounds = null!;
+    private readonly Button btSilence = new()
+    {
+        Text = "Silence", AutoSize = true, Visible = false, BackColor = Color.Firebrick, ForeColor = Color.White,
+        FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 9f, FontStyle.Bold), Margin = new Padding(0, 2, 12, 2),
+    };
     private Form? _planWindow;
     private readonly Button btPlan = new();
 
@@ -300,6 +307,7 @@ public partial class MainForm : Form
         _repo.Initialize();
         _planRepo = new FloorPlanRepository(EventsDbEncryptionKey);
         _planPage = new FloorPlanPage(_planRepo) { Visible = false };
+        BuildAlarmSounds();
         _planPage.UndockRequested += TogglePlanWindow;
         _planPage.AlarmShown += () => { if (_planWindow == null) ShowPlanPage(); else _planWindow.Activate(); };
         Controls.Add(_planPage);
@@ -308,6 +316,31 @@ public partial class MainForm : Form
             await _planPage.InitialiseAsync();
             _planPage.LoadActiveEvents(_allEvents);
         };
+    }
+
+    // The Silence button (on the toolbar, shown only while a sound repeats) and
+    // Engineer > Alarm sounds..., which needs an Engineer logged on (Plan page).
+    private void BuildAlarmSounds()
+    {
+        _sounds = new AlarmSounds(_planRepo);
+        _sounds.Changed += () => btSilence.Visible = _sounds.IsSounding;
+        btSilence.FlatAppearance.BorderSize = 0;
+        btSilence.Click += (_, _) => _sounds.Silence();
+        pnlToolbar.Controls.Add(btSilence);
+        pnlToolbar.Controls.SetChildIndex(btSilence, 0);   // first on the toolbar, where it's seen
+
+        engineerToolStripMenuItem.DropDownItems.Add("Alarm sounds...", null, (_, _) =>
+        {
+            if (!_planPage.Access.CanEdit)
+            {
+                MessageBox.Show(this, "Log on as an Engineer to change the alarm sounds: Plan page, Log on.", "Alarm sounds",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using var dlg = new AlarmSoundsDialog(_sounds);
+            dlg.ShowDialog(this);
+            _sounds.Refresh(_allEvents);
+        });
     }
 
     private void ShowPlanPage()
@@ -418,6 +451,7 @@ public partial class MainForm : Form
             return;
         }
 
+        bool repeat = row.On && IsDuplicateActiveRow(row);
         if (row.On)
         {
             // Same physical point already showing as active (same AMX ref — Panel +
@@ -449,6 +483,11 @@ public partial class MainForm : Form
 
         ApplyFilter();
         _planPage.OnEvent(row);
+
+        // A panel re-announcing a point already showing doesn't sound again (or undo
+        // a Silence); anything new does.
+        if (repeat) _sounds.Refresh(_allEvents);
+        else _sounds.OnEvent(row, _allEvents);
     }
 
     // Same point/event identity as AmxRef plus Type: Panel + Node + Loop + Input
@@ -547,6 +586,7 @@ public partial class MainForm : Form
         base.OnFormClosed(e);
         UninstallLowLevelKeyboardHook();
         if (_mqtt != null) await _mqtt.DisposeAsync();
+        _sounds?.Dispose();
         _planRepo?.Dispose();
         _repo?.Dispose();
     }
@@ -603,6 +643,7 @@ public partial class MainForm : Form
         _repo.Accept(row.Id);
         _allEvents.Remove(row);
         ApplyFilter();
+        _sounds.Refresh(_allEvents);   // stops once nothing that repeats is left
     }
 
     private void clearTheAlarmToolStripMenuItem_Click(object sender, EventArgs e)
@@ -617,6 +658,7 @@ public partial class MainForm : Form
         _repo.Accept(row.Id);
         _allEvents.Remove(row);
         ApplyFilter();
+        _sounds.Refresh(_allEvents);
     }
 
     private void btHistory_Click(object sender, EventArgs e) => ShowHistoryPage();
