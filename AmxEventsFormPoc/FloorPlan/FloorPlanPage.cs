@@ -49,6 +49,18 @@ public sealed class FloorPlanPage : UserControl
     private List<PanelDevice> _listRows = new();
     private string? _slideKey;
 
+    // Several fires at once: the view stays on the first, and the alarm bar steps
+    // through the rest.  Devices in fire or pre-alarm, in the order they went in.
+    private readonly List<string> _alarmOrder = new();
+    private string? _alarmShownKey;   // the alarm the bar (and the view) is on
+    private readonly Panel _alarmBar = new() { Dock = DockStyle.Top, Height = 36, BackColor = Color.Firebrick, Visible = false, Padding = new Padding(8, 4, 6, 4) };
+    private readonly Label _alarmText = new() { Dock = DockStyle.Fill, ForeColor = Color.White, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+    private readonly Label _alarmCount = new() { Dock = DockStyle.Right, AutoSize = true, ForeColor = Color.White, Font = new Font("Segoe UI", 9.5f), TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 6, 10, 0) };
+    private readonly Button _alarmFirst = new() { Text = "First", Dock = DockStyle.Right, Width = 64 };
+    private readonly Button _alarmPrev = new() { Text = "◀", Dock = DockStyle.Right, Width = 44 };
+    private readonly Button _alarmNext = new() { Text = "▶", Dock = DockStyle.Right, Width = 44 };
+    private Font? _floorBold;
+
     // --- controls ---
     private readonly ToolStrip _tools = new() { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, Padding = new Padding(4, 2, 4, 2) };
     private readonly ToolStripComboBox _floorBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, AutoSize = false, Width = 600 };
@@ -96,10 +108,12 @@ public sealed class FloorPlanPage : UserControl
         BuildToolbar();
         BuildList();
         BuildSlideOut();
+        BuildAlarmBar();
 
         _split.Panel2.Controls.Add(_canvas);
         _split.Panel2.Controls.Add(_slide);
         Controls.Add(_split);
+        Controls.Add(_alarmBar);
         Controls.Add(_tools);
 
         _canvas.DeviceDropped += OnDeviceDropped;
@@ -158,6 +172,7 @@ public sealed class FloorPlanPage : UserControl
         foreach (var row in rows.Where(r => r.On).OrderBy(r => r.ReceivedLocal))
             Apply(row);
         RefreshCanvasItems();
+        UpdateAlarmBar();
     }
 
     private string? Apply(DraxEventRow row)
@@ -169,6 +184,8 @@ public sealed class FloorPlanPage : UserControl
         if (list.Count > 20) list.RemoveAt(list.Count - 1);
         var state = row.On ? StateFor(row) : DeviceState.Normal;
         if (state == DeviceState.Normal) _states.Remove(key); else _states[key] = state;
+        if (state is DeviceState.Alarm or DeviceState.PreAlarm) { if (!_alarmOrder.Contains(key)) _alarmOrder.Add(key); }
+        else _alarmOrder.Remove(key);
         return key;
     }
 
@@ -191,16 +208,137 @@ public sealed class FloorPlanPage : UserControl
         RefreshCanvasItems();
         if (_slideKey == key) ShowSlideOut(key, animate: false);
 
-        if (row.On && (state == DeviceState.Alarm || state == DeviceState.PreAlarm) && _followButton.Checked
-            && _placed.TryGetValue(key, out var placed))
+        var alarms = OrderedAlarms();
+        if (row.On && state is DeviceState.Alarm or DeviceState.PreAlarm)
         {
-            _ = FollowAlarmAsync(key, placed);
+            // Only the first alarm (on a plan) moves the view; a later one adds to the
+            // count on the alarm bar and the floor list, and turns its device red.
+            if (_followButton.Checked && alarms.FirstOrDefault(_placed.ContainsKey) == key) _ = GoToAlarmAsync(key);
+            else if (_alarmShownKey == null) _alarmShownKey = alarms.FirstOrDefault();
         }
         else if (IsResetMessage(row) ||
                  (!row.On && before is DeviceState.Alarm or DeviceState.PreAlarm && !AnyAlarmActive()))
         {
             ZoomOutAfterReset();
         }
+        else if (!row.On && key == _alarmShownKey && alarms.Count > 0)
+        {
+            // The alarm on screen cleared and others are still active: show the first of them.
+            _alarmShownKey = null;
+            if (_followButton.Checked) _ = GoToAlarmAsync(alarms.FirstOrDefault(_placed.ContainsKey) ?? alarms[0]);
+        }
+        UpdateAlarmBar();
+    }
+
+    // Fires first, then pre-alarms, each in the order they went into alarm.
+    private List<string> OrderedAlarms() =>
+        _alarmOrder.Where(k => _states.TryGetValue(k, out var s) && s is DeviceState.Alarm or DeviceState.PreAlarm)
+                   .OrderBy(k => _states[k] == DeviceState.Alarm ? 0 : 1)   // stable: keeps arrival order
+                   .ToList();
+
+    private void BuildAlarmBar()
+    {
+        foreach (var b in new[] { _alarmFirst, _alarmPrev, _alarmNext })
+        {
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderColor = Color.White;
+            b.ForeColor = Color.White;
+            b.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            b.Margin = new Padding(4, 0, 0, 0);
+        }
+        _alarmFirst.Click += (_, _) => { var a = OrderedAlarms(); if (a.Count > 0) _ = GoToAlarmAsync(a[0]); };
+        _alarmPrev.Click += (_, _) => StepAlarm(-1);
+        _alarmNext.Click += (_, _) => StepAlarm(+1);
+        _alarmText.Cursor = Cursors.Hand;
+        _alarmText.Click += (_, _) => { if (_alarmShownKey != null) _ = GoToAlarmAsync(_alarmShownKey); };
+        // Docked right-to-left in add order: Next is rightmost.
+        _alarmBar.Controls.Add(_alarmText);
+        _alarmBar.Controls.Add(_alarmCount);
+        _alarmBar.Controls.Add(_alarmFirst);
+        _alarmBar.Controls.Add(_alarmPrev);
+        _alarmBar.Controls.Add(_alarmNext);
+
+        var box = _floorBox.ComboBox;
+        box.DrawMode = DrawMode.OwnerDrawFixed;
+        box.DrawItem += DrawFloorItem;
+    }
+
+    private void StepAlarm(int step)
+    {
+        var alarms = OrderedAlarms();
+        if (alarms.Count == 0) return;
+        int i = _alarmShownKey == null ? -1 : alarms.IndexOf(_alarmShownKey);
+        i = i < 0 ? 0 : (i + step + alarms.Count) % alarms.Count;
+        _ = GoToAlarmAsync(alarms[i]);
+    }
+
+    private async Task GoToAlarmAsync(string key)
+    {
+        _alarmShownKey = key;
+        UpdateAlarmBar();
+        if (_placed.TryGetValue(key, out var placed)) await FollowAlarmAsync(key, placed);
+        else SetStatus("This device isn’t on a plan yet.");
+    }
+
+    private void UpdateAlarmBar()
+    {
+        var alarms = OrderedAlarms();
+        _floorBox.ComboBox.Invalidate();
+        if (alarms.Count == 0)
+        {
+            _alarmShownKey = null;
+            _alarmBar.Visible = false;
+            return;
+        }
+        if (_alarmShownKey == null || !alarms.Contains(_alarmShownKey)) _alarmShownKey = alarms[0];
+        var key = _alarmShownKey;
+        int i = alarms.IndexOf(key);
+        bool fire = _states[key] == DeviceState.Alarm;
+        int fires = alarms.Count(k => _states[k] == DeviceState.Alarm), pre = alarms.Count - fires;
+
+        var parts = new List<string> { $"{(fire ? "FIRE" : "PRE-ALARM")}  {i + 1} of {alarms.Count}" };
+        if (_placed.TryGetValue(key, out var p)) parts.Add(_floors.FirstOrDefault(f => f.Id == p.FloorId)?.Name ?? "");
+        else parts.Add("not on a plan");
+        if (_devices.TryGetValue(key, out var d))
+        {
+            if (d.Zone > 0) parts.Add(string.IsNullOrWhiteSpace(d.ZoneText) ? $"Zone {d.Zone}" : $"Zone {d.Zone} {d.ZoneText}");
+            if (!string.IsNullOrWhiteSpace(d.Location)) parts.Add(d.Location);
+        }
+        _alarmText.Text = string.Join("   ·   ", parts.Where(x => x.Length > 0));
+        _alarmCount.Text = Counted(fires, pre);
+        _alarmBar.BackColor = fire ? Color.Firebrick : Color.DarkOrange;
+        _alarmPrev.Visible = _alarmNext.Visible = _alarmFirst.Visible = alarms.Count > 1;
+        _alarmBar.Visible = true;
+    }
+
+    private static string Counted(int fires, int pre)
+    {
+        var parts = new List<string>();
+        if (fires > 0) parts.Add(fires == 1 ? "1 fire" : $"{fires} fires");
+        if (pre > 0) parts.Add(pre == 1 ? "1 pre-alarm" : $"{pre} pre-alarms");
+        return string.Join(", ", parts);
+    }
+
+    // The floor list marks floors with fires (red) or pre-alarms (orange), with a count.
+    private void DrawFloorItem(object? sender, DrawItemEventArgs e)
+    {
+        // The list can be redrawn mid-refresh, with an index past the end.
+        if (e.Index < 0 || sender is not ComboBox box || e.Index >= box.Items.Count || box.Items[e.Index] is not PlanFloor f) return;
+        int fires = 0, pre = 0;
+        foreach (var k in _alarmOrder)
+        {
+            if (!_placed.TryGetValue(k, out var p) || p.FloorId != f.Id || !_states.TryGetValue(k, out var s)) continue;
+            if (s == DeviceState.Alarm) fires++; else if (s == DeviceState.PreAlarm) pre++;
+        }
+        e.DrawBackground();
+        bool selected = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+        var colour = selected ? SystemColors.HighlightText
+                   : fires > 0 ? Color.Firebrick : pre > 0 ? Color.DarkOrange : box.ForeColor;
+        var text = fires + pre > 0 ? $"{f.Name}   ({Counted(fires, pre)})" : f.Name;
+        var font = fires + pre > 0 ? (_floorBold ??= new Font(box.Font, FontStyle.Bold)) : box.Font;
+        TextRenderer.DrawText(e.Graphics, text, font, e.Bounds, colour,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        e.DrawFocusRectangle();
     }
 
     // A panel reset clears its alarms (the last one clearing is the usual sign); some
