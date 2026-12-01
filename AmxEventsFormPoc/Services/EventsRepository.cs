@@ -186,8 +186,9 @@ public sealed class EventsRepository : IDisposable
             UPDATE Events SET Accepted = 1, AcceptedLocal = $acceptedLocal
             WHERE Accepted = 0 AND IsOn = 1
               AND Panel = $panel AND Node = $node AND Loop = $loop
-              AND Input = $input AND Type = $type;
+              AND Input = $input AND Type = $type AND InputType = $inputType;
             """;
+        cmd.Parameters.AddWithValue("$inputType", offRow.InputType);
         cmd.Parameters.AddWithValue("$acceptedLocal", DateTime.Now.ToString("O"));
         cmd.Parameters.AddWithValue("$panel", offRow.Panel);
         cmd.Parameters.AddWithValue("$node", offRow.Node);
@@ -257,7 +258,9 @@ public sealed class EventsRepository : IDisposable
                 Node = reader.GetInt32(reader.GetOrdinal("Node")),
                 Loop = reader.GetInt32(reader.GetOrdinal("Loop")),
                 Input = reader.GetInt32(reader.GetOrdinal("Input")),
-                InputType = reader.GetInt32(reader.GetOrdinal("InputType")),
+                // Rows stored before 2026-12-01 gave system messages input type 0 (fire).
+                InputType = reader.GetInt32(reader.GetOrdinal("TypeId")) is 0 or 1 or 2
+                    ? reader.GetInt32(reader.GetOrdinal("InputType")) : DraxEventRow.NoInputType,
                 Text = reader.GetString(reader.GetOrdinal("Text")),
                 Text2 = reader.GetString(reader.GetOrdinal("Text2")),
                 Text3 = reader.GetString(reader.GetOrdinal("Text3")),

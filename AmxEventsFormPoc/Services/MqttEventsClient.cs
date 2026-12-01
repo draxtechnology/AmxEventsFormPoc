@@ -63,8 +63,13 @@ public sealed class MqttEventsClient : IAsyncDisposable
     {
         var options = new MqttClientOptionsBuilder()
             .WithTcpServer(_settings.Broker, _settings.Port)
-            .WithClientId($"AmxEventsFormPoc-{Environment.ProcessId}")
-            .WithCleanSession()
+            // A fixed client ID and a session the broker keeps for a week: events
+            // published while this desk is reconnecting (or restarting) are held by the
+            // broker and delivered when it is back, rather than lost.  Needs QoS 1 on
+            // both sides (the service publishes events at QoS 1 from 1.0.0.54).
+            .WithClientId($"AmxEventsFormPoc-{Environment.MachineName}")
+            .WithCleanStart(false)
+            .WithSessionExpiryInterval(7 * 24 * 60 * 60)
             .Build();
 
         bool outageAnnounced = false;
@@ -76,7 +81,7 @@ public sealed class MqttEventsClient : IAsyncDisposable
                 {
                     await _client.ConnectAsync(options, ct);
                     await _client.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
-                        .WithTopicFilter(f => f.WithTopic(TopicFilter).WithAtMostOnceQoS())
+                        .WithTopicFilter(f => f.WithTopic(TopicFilter).WithAtLeastOnceQoS())
                         .Build(), ct);
                     LastError = null;
                     outageAnnounced = false;

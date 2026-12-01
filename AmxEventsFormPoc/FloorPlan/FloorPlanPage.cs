@@ -34,7 +34,11 @@ public sealed class FloorPlanPage : UserControl
     private Dictionary<(int, int, int), PanelDevice> _byAmxPoint = new();
     private Dictionary<string, PlacedDevice> _placed = new();
     private Dictionary<string, AmxSymbol> _symbolMap = new();
+    // Each device's shown state: the worst of its active events (below).
     private readonly Dictionary<string, DeviceState> _states = new();
+    // Each device's active events, by event (type and input type): a device can be in
+    // fire and fault at once, and a fault clearing must leave the fire showing.
+    private readonly Dictionary<string, Dictionary<string, DeviceState>> _activeByDevice = new();
     private readonly Dictionary<string, List<DraxEventRow>> _recent = new();
     private List<PlanFloor> _floors = new();
     private PlanFloor? _floor;
@@ -182,8 +186,13 @@ public sealed class FloorPlanPage : UserControl
         if (!_recent.TryGetValue(key, out var list)) _recent[key] = list = new List<DraxEventRow>();
         list.Insert(0, row);
         if (list.Count > 20) list.RemoveAt(list.Count - 1);
-        var state = row.On ? StateFor(row) : DeviceState.Normal;
-        if (state == DeviceState.Normal) _states.Remove(key); else _states[key] = state;
+        if (!_activeByDevice.TryGetValue(key, out var active)) _activeByDevice[key] = active = new();
+        var eventKey = row.Type.ToUpperInvariant() + "|" + row.InputType;
+        var eventState = row.On ? StateFor(row) : DeviceState.Normal;
+        if (eventState == DeviceState.Normal) active.Remove(eventKey); else active[eventKey] = eventState;
+        var state = Worst(active.Values);
+        if (state == DeviceState.Normal) { _states.Remove(key); _activeByDevice.Remove(key); }
+        else _states[key] = state;
         if (state is DeviceState.Alarm or DeviceState.PreAlarm) { if (!_alarmOrder.Contains(key)) _alarmOrder.Add(key); }
         else _alarmOrder.Remove(key);
         return key;
@@ -358,6 +367,19 @@ public sealed class FloorPlanPage : UserControl
         if (_slideKey != null) HideSlideOut();
     }
 
+    // Fire, then pre-alarm, fault and disabled.
+    private static DeviceState Worst(IEnumerable<DeviceState> states)
+    {
+        var worst = DeviceState.Normal;
+        foreach (var s in states)
+            if (worst == DeviceState.Normal || Rank(s) < Rank(worst)) worst = s;
+        return worst;
+        static int Rank(DeviceState s) => s switch
+        {
+            DeviceState.Alarm => 0, DeviceState.PreAlarm => 1, DeviceState.Fault => 2, DeviceState.Disabled => 3, _ => 4,
+        };
+    }
+
     private static DeviceState StateFor(DraxEventRow row)
     {
         // AMX input types (enmNotAlarmType in the service): 0 fire, 2 pre-alarm,
@@ -376,7 +398,7 @@ public sealed class FloorPlanPage : UserControl
             "alarm" => DeviceState.Alarm,
             "fault" => DeviceState.Fault,
             "isolation" => DeviceState.Disabled,
-            _ => DeviceState.Fault,
+            _ => DeviceState.Normal,   // system messages don't change a device
         };
     }
 

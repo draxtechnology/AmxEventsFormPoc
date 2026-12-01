@@ -464,9 +464,11 @@ public partial class MainForm : Form
                 // Events (and survives a restart) regardless of whether an operator
                 // ever actually looks at it.
                 _repo.Insert(row); // stamps row.Id with the new database row's id
-                _allEvents.Insert(0, row); // newest first, same as DraxView's EventStore
-                const int maxRetained = 1000; // matches DraxView's EventOptions.MaxRetained default
-                while (_allEvents.Count > maxRetained) _allEvents.RemoveAt(_allEvents.Count - 1);
+                // Newest first, same as DraxView's EventStore.  No cap: everything here
+                // is still active and not accepted, and dropping the oldest could drop
+                // the first fire (it would also stop its sound).  Accepting or clearing
+                // is what removes a row.
+                _allEvents.Insert(0, row);
             }
         }
         else
@@ -499,6 +501,7 @@ public partial class MainForm : Form
             e.On &&
             e.Panel.Equals(offRow.Panel, StringComparison.OrdinalIgnoreCase) &&
             e.Type.Equals(offRow.Type, StringComparison.OrdinalIgnoreCase) &&
+            e.InputType == offRow.InputType &&
             e.Node == offRow.Node &&
             e.Loop == offRow.Loop &&
             e.Input == offRow.Input);
@@ -519,7 +522,9 @@ public partial class MainForm : Form
             e.Node == newRow.Node &&
             e.Loop == newRow.Loop &&
             e.Input == newRow.Input &&
-            e.InputType == newRow.InputType);
+            e.InputType == newRow.InputType &&
+            (newRow.InputType != DraxEventRow.NoInputType ||
+             e.Type.Equals(newRow.Type, StringComparison.OrdinalIgnoreCase)));
     }
 
     private void ApplyFilter()
@@ -565,6 +570,7 @@ public partial class MainForm : Form
     {
         if (e.RowIndex < 0 || e.RowIndex >= _visibleEvents.Count) return;
         var row = _visibleEvents[e.RowIndex];
+        if (e.ColumnIndex == colInputType.Index && row.InputType == DraxEventRow.NoInputType) { e.Value = ""; e.FormattingApplied = true; }
 
         e.CellStyle!.ForeColor = row.Family switch
         {

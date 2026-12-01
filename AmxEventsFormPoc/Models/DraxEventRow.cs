@@ -30,6 +30,9 @@ public sealed class DraxEventRow
     public int Loop { get; set; }
     public int Input { get; set; }
     public int InputType { get; set; }
+
+    // An event with no device input type (a system message, silence, reset...).
+    public const int NoInputType = -1;
     public string Text { get; set; } = "";
     public string Text2 { get; set; } = "";
     public string Text3 { get; set; } = "";
@@ -71,13 +74,20 @@ public sealed class DraxEventRow
         {
             using var doc = JsonDocument.Parse(json);
             var r = doc.RootElement;
-            int node = 0, loop = 0, input = 0, inputType = 0;
+            // InputType is NoInputType unless the event really is a device event.  The
+            // service decodes every event's number, but only AlarmToAmx (1) and
+            // IsolationToAmx (2) carry a device; silence, reset, history messages and
+            // the rest have event number 0, which decodes as input type 0 = fire.
+            int node = 0, loop = 0, input = 0, inputType = NoInputType;
+            int typeId = Int(r, "typeId");
             if (r.TryGetProperty("decoded", out var d) && d.ValueKind == JsonValueKind.Object)
             {
                 node = Int(d, "node");
                 loop = Int(d, "loop");
                 input = Int(d, "input");
-                inputType = Int(d, "inputType");
+                if (typeId is 0 or 1 or 2 && d.TryGetProperty("inputType", out var it)
+                    && it.ValueKind == JsonValueKind.Number && it.TryGetInt32(out var t))
+                    inputType = t;
             }
 
             return new DraxEventRow
@@ -87,7 +97,7 @@ public sealed class DraxEventRow
                 Panel = Str(r, "panel"),
                 Ext = Str(r, "ext"),
                 Type = Str(r, "type"),
-                TypeId = Int(r, "typeId"),
+                TypeId = typeId,
                 On = r.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True,
                 Value = Int(r, "value"),
                 Node = node,
