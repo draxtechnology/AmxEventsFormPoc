@@ -51,7 +51,8 @@ public sealed class FloorPlanRepository : IDisposable
         var path = databasePath ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AmxEventsFormPoc", "events.db");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var folder = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
         _connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ConnectionString);
         _connection.Open();
         if (!string.IsNullOrEmpty(encryptionKey))

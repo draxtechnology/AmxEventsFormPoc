@@ -40,17 +40,33 @@ public sealed class AlarmSounds : IDisposable
         _play = play ?? PlayWithSoundPlayer;
     }
 
+    // Settings are read once and cached: an alarm shouldn't need a database read
+    // (or fail to sound because one failed).
+    private readonly Dictionary<string, string?> _cache = new();
+    private string? Setting(string key)
+    {
+        if (_cache.TryGetValue(key, out var v)) return v;
+        try { v = _settings.GetSetting(key); } catch { v = null; }
+        _cache[key] = v;
+        return v;
+    }
+    private void SetSetting(string key, string value)
+    {
+        _cache[key] = value;
+        try { _settings.SetSetting(key, value); } catch { }
+    }
+
     public bool Enabled
     {
-        get => _settings.GetSetting("Sound.Enabled") != "0";
-        set { _settings.SetSetting("Sound.Enabled", value ? "1" : "0"); if (!value) Stop(); }
+        get => Setting("Sound.Enabled") != "0";
+        set { SetSetting("Sound.Enabled", value ? "1" : "0"); if (!value) Stop(); }
     }
 
     public bool IsSounding => _looping != null;
 
     // "builtin:Siren", a WAV file path, or "" for none.
-    public string GetChoice(AlarmSoundKind kind) => _settings.GetSetting("Sound." + kind) ?? DefaultChoice(kind);
-    public void SetChoice(AlarmSoundKind kind, string choice) => _settings.SetSetting("Sound." + kind, choice ?? NoSound);
+    public string GetChoice(AlarmSoundKind kind) => Setting("Sound." + kind) ?? DefaultChoice(kind);
+    public void SetChoice(AlarmSoundKind kind, string choice) => SetSetting("Sound." + kind, choice ?? NoSound);
 
     public static string DefaultChoice(AlarmSoundKind kind) => kind switch
     {
@@ -116,7 +132,7 @@ public sealed class AlarmSounds : IDisposable
         {
             var kinds = active.Where(r => r.On).Select(KindFor).Where(k => k is { } x && Loops(x)).Select(k => k!.Value).ToList();
             if (kinds.Count > 0) wanted = kinds.Min();   // Fire sorts before PreAlarm
-            if (wanted is { } w && OpenChoice(w) == null) wanted = null;  // no sound chosen
+            if (wanted is { } w && !HasSound(GetChoice(w))) wanted = null;  // no sound chosen
         }
         if (wanted == _looping) return;
         _looping = wanted;
@@ -153,6 +169,12 @@ public sealed class AlarmSounds : IDisposable
     }
 
     private Stream? OpenChoice(AlarmSoundKind kind) => Open(GetChoice(kind));
+
+    private static bool HasSound(string choice) =>
+        !string.IsNullOrEmpty(choice) &&
+        (choice.StartsWith(BuiltInPrefix, StringComparison.Ordinal)
+            ? BuiltInSounds.Names.Contains(choice.Substring(BuiltInPrefix.Length))
+            : File.Exists(choice));
 
     public static Stream? Open(string choice)
     {

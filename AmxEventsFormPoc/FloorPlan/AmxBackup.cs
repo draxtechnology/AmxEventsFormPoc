@@ -126,7 +126,8 @@ public sealed class AmxBackup
                     ?? zip.Entries.FirstOrDefault(e => e.FullName.Equals("Graphics/" + background, StringComparison.OrdinalIgnoreCase))
                     ?? throw new FileNotFoundException($"The backup has no Graphics/{background}.");
         Directory.CreateDirectory(folder);
-        var target = System.IO.Path.Combine(folder, background);
+        // File name only: a name from the backup like "..\..\x" must not write outside the folder.
+        var target = System.IO.Path.Combine(folder, System.IO.Path.GetFileName(background));
         entry.ExtractToFile(target, overwrite: true);
         return target;
     }

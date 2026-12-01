@@ -48,10 +48,23 @@ public sealed class FloorPlanPage : UserControl
     // Most recently used first.  A PDF page held in memory is tens of MB, so only the
     // last few are kept (the one on screen is never dropped).
     private readonly List<string> _planCacheOrder = new();
-    private const int PlanCacheSize = 4;
+    private const int PlanCacheSize = 2;
+    // Plans whose picture is being recorded right now (never disposed mid-record).
+    private readonly List<IPlanSource> _recording = new();
     private int _nodeOffset;
     private List<PanelDevice> _listRows = new();
     private string? _slideKey;
+
+    // A batch of events (MainForm gathers them for up to 100 ms): each is applied in
+    // turn, then the plan and alarm bar are redrawn once.
+    private bool _deferRefresh, _refreshPending;
+    public void OnEvents(IReadOnlyList<DraxEventRow> rows)
+    {
+        _deferRefresh = true;
+        try { foreach (var row in rows) OnEvent(row); }
+        finally { _deferRefresh = false; }
+        if (_refreshPending) { _refreshPending = false; RefreshCanvasItems(); UpdateAlarmBar(); }
+    }
 
     // Several fires at once: the view stays on the first, and the alarm bar steps
     // through the rest.  Devices in fire or pre-alarm, in the order they went in.
@@ -291,6 +304,7 @@ public sealed class FloorPlanPage : UserControl
 
     private void UpdateAlarmBar()
     {
+        if (_deferRefresh) { _refreshPending = true; return; }
         var alarms = OrderedAlarms();
         _floorBox.ComboBox.Invalidate();
         if (alarms.Count == 0)
@@ -408,9 +422,11 @@ public sealed class FloorPlanPage : UserControl
         {
             var floor = _floors.FirstOrDefault(f => f.Id == placed.FloorId);
             if (floor == null) return;
-            await ShowFloorAsync(floor);
+            // A newer floor load (or a missing drawing) means this floor isn't the one
+            // showing: zooming now would point at the device's spot on the wrong floor.
+            if (!await ShowFloorAsync(floor)) return;
         }
-        if (_plan == null) return;
+        if (_plan == null || _floor?.Id != placed.FloorId) return;
         AlarmShown?.Invoke();
         _canvas.ZoomTo((float)(placed.X - _plan.OriginX), (float)(placed.Y - _plan.OriginY));
         ShowSlideOut(key);
@@ -423,10 +439,16 @@ public sealed class FloorPlanPage : UserControl
         var plan = new ToolStripDropDownButton("Plan");
         // A plan-changing item: disabled unless an Engineer is logged on, and checked
         // again when clicked (the log-off timer can fire with the menu open).
+        // One plan change at a time: removing floors while an import is still placing
+        // devices would leave devices on floors that no longer exist.
         void Edit(string text, Func<Task> action) =>
             _editItems.Add(plan.DropDownItems.Add(text, null, async (_, _) =>
             {
-                if (RequireEdit()) await action();
+                if (!RequireEdit()) return;
+                if (_changing) { SetStatus("Still finishing the last change to the plan..."); return; }
+                _changing = true;
+                try { await action(); }
+                finally { _changing = false; }
             }));
         void EditSync(string text, Action action) => Edit(text, () => { action(); return Task.CompletedTask; });
 
@@ -864,7 +886,7 @@ public sealed class FloorPlanPage : UserControl
         for (int i = _planCacheOrder.Count - 1; i >= PlanCacheSize; i--)
         {
             var key = _planCacheOrder[i];
-            if (_planCache.TryGetValue(key, out var plan) && ReferenceEquals(plan, _plan)) continue; // on screen
+            if (_planCache.TryGetValue(key, out var plan) && (ReferenceEquals(plan, _plan) || _recording.Contains(plan))) continue; // on screen or in use
             _planCacheOrder.RemoveAt(i);
             if (_planCache.Remove(key, out var gone)) gone.Dispose();
         }
@@ -912,6 +934,7 @@ public sealed class FloorPlanPage : UserControl
     // Bumped by each ShowFloorAsync: a load that finishes after a newer one started
     // (a big DWG takes seconds; floors can be switched meanwhile) is dropped.
     private int _showTicket;
+    private bool _changing;   // a Plan menu change is in progress
 
     // Returns false if the floor couldn't be shown (the reason is in the status bar).
     // Never throws: its callers are UI event handlers, where an exception would end
@@ -944,7 +967,10 @@ public sealed class FloorPlanPage : UserControl
             // shows: legends, title blocks and stray annotation outside it (Level 00's
             // legend) don't appear when zooming out.
             : plan.Extents;
-        var picture = await Task.Run(() => plan.Record(floor.HiddenLayers, crop, Ink));
+        SKPicture picture;
+        _recording.Add(plan);
+        try { picture = await Task.Run(() => plan.Record(floor.HiddenLayers, crop, Ink)); }
+        finally { _recording.Remove(plan); }
         var recordMs = sw.ElapsedMilliseconds;
         if (ticket != _showTicket) { picture.Dispose(); return false; }
 
@@ -1358,9 +1384,9 @@ public sealed class FloorPlanPage : UserControl
         {
             var floor = _floors.FirstOrDefault(f => f.Id == p.FloorId);
             if (floor == null) return;
-            await ShowFloorAsync(floor);
+            if (!await ShowFloorAsync(floor)) return;
         }
-        if (_plan == null) return;
+        if (_plan == null || _floor?.Id != p.FloorId) return;
         _canvas.ZoomTo((float)(p.X - _plan.OriginX), (float)(p.Y - _plan.OriginY));
         ShowSlideOut(key);
     }
@@ -1534,7 +1560,12 @@ public sealed class FloorPlanPage : UserControl
             return new PlacedDevice(floor.Id, kv.Key.Node, kv.Key.Loop, kv.Key.Address,
                 kv.Value.Symbol.CentreX, height - kv.Value.Symbol.CentreY);
         }).ToList();
-        await Task.Run(() => _repo.PlaceDevices(placements));
+        // On the UI thread, like every other use of the database connection: SQLite
+        // connections aren't safe to share across threads, and alarms arriving during
+        // a background write could fail or stall.  Placing a whole site takes well
+        // under a second.
+        _repo.PlaceDevices(placements);
+        await Task.Yield();
         _placed = _repo.GetPlacedDevices().ToDictionary(p => p.Key);
 
         RefreshFloorBox();
@@ -1574,6 +1605,7 @@ public sealed class FloorPlanPage : UserControl
 
     private void RefreshCanvasItems()
     {
+        if (_deferRefresh) { _refreshPending = true; return; }
         if (_floor == null || _plan == null) { _canvas.SetItems(Array.Empty<PlotItem>()); return; }
         var items = new List<PlotItem>();
         foreach (var p in _placed.Values.Where(p => p.FloorId == _floor.Id))

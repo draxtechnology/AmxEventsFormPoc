@@ -35,13 +35,18 @@ public sealed class EventsRepository : IDisposable
     /// </summary>
     public string? EncryptionKey { get; set; }
 
+    // Used when the database file can't be opened at all, so events still show (and sound)
+    // even though nothing is kept between runs.
+    public const string InMemory = ":memory:";
+
     public EventsRepository(string? databasePath = null)
     {
         _databasePath = databasePath ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AmxEventsFormPoc", "events.db");
 
-        Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
+        var folder = Path.GetDirectoryName(_databasePath);
+        if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
 
         var builder = new SqliteConnectionStringBuilder { DataSource = _databasePath };
         _connection = new SqliteConnection(builder.ConnectionString);
@@ -53,7 +58,7 @@ public sealed class EventsRepository : IDisposable
         // Must run once before any SQLite connection is opened anywhere in the process.
         SQLitePCL.Batteries_V2.Init();
 
-        var databaseAlreadyExisted = File.Exists(_databasePath);
+        var databaseAlreadyExisted = _databasePath != InMemory && File.Exists(_databasePath);
 
         _connection.Open();
 
@@ -63,17 +68,39 @@ public sealed class EventsRepository : IDisposable
 
             if (databaseAlreadyExisted && !CanReadSchema(_connection))
             {
+                // Only a genuinely plain database is rekeyed.  Anything else (encrypted
+                // with another key, or damaged) can't be read: say so, and let the
+                // caller set it aside rather than "encrypting" it into a worse state.
+                if (!IsPlainSqlite(_databasePath))
+                {
+                    _connection.Close();
+                    throw new InvalidDataException($"{_databasePath} can’t be read: it is damaged or encrypted with a different key.");
+                }
+
                 // The file already existed but isn't readable under this key — it's an
                 // old plain (unencrypted) database from a run before encryption was
-                // turned on. SQLCipher can't just start reading one of those once a key
-                // is set, so reopen it as plain and rekey it (encrypt it in place) —
-                // a one-off migration step, not something that runs again once it's done.
+                // turned on.  A one-off migration: export it into an encrypted copy and
+                // swap the copy in.  (PRAGMA rekey only changes an encrypted database's
+                // key; on a plain one it does nothing, which is why the earlier version
+                // of this never worked.)  The pool is cleared so the plain connection
+                // really is a new, unkeyed one.
                 _connection.Close();
-                using (var plainConnection = new SqliteConnection(_connection.ConnectionString))
+                SqliteConnection.ClearPool(_connection);
+                var encrypted = _databasePath + ".encrypting";
+                if (File.Exists(encrypted)) File.Delete(encrypted);
+                using (var plainConnection = new SqliteConnection(
+                    new SqliteConnectionStringBuilder { DataSource = _databasePath, Pooling = false }.ConnectionString))
                 {
                     plainConnection.Open();
-                    Rekey(plainConnection, EncryptionKey);
+                    using var export = plainConnection.CreateCommand();
+                    export.CommandText =
+                        $"ATTACH DATABASE '{EscapeForPragma(encrypted)}' AS encrypted KEY '{EscapeForPragma(EncryptionKey)}';" +
+                        "SELECT sqlcipher_export('encrypted');" +
+                        "DETACH DATABASE encrypted;";
+                    export.ExecuteNonQuery();
                 }
+                File.Move(_databasePath, _databasePath + ".plain-backup", overwrite: true);
+                File.Move(encrypted, _databasePath);
 
                 _connection = new SqliteConnection(_connection.ConnectionString);
                 _connection.Open();
@@ -120,14 +147,37 @@ public sealed class EventsRepository : IDisposable
         cmd.ExecuteNonQuery();
     }
 
-    private static void Rekey(SqliteConnection connection, string key)
+    private static string EscapeForPragma(string value) => value.Replace("'", "''");
+
+    // A plain (unencrypted) SQLite file starts with this header; an encrypted or damaged one doesn't.
+    private static bool IsPlainSqlite(string path)
     {
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = $"PRAGMA rekey = '{EscapeForPragma(key)}';";
-        cmd.ExecuteNonQuery();
+        try
+        {
+            // Shared: SQLite already has the file open.
+            using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var head = new byte[16];
+            return f.Read(head, 0, 16) == 16 && System.Text.Encoding.ASCII.GetString(head) == "SQLite format 3\0";
+        }
+        catch (IOException) { return false; }
     }
 
-    private static string EscapeForPragma(string value) => value.Replace("'", "''");
+    public string DatabasePath => _databasePath;
+
+    // A burst of events saved as one transaction (one disk flush, not one per event).
+    public void BeginBatch() => Exec("BEGIN;");
+    public void CommitBatch()
+    {
+        try { Exec("COMMIT;"); }
+        catch { try { Exec("ROLLBACK;"); } catch { } throw; }
+    }
+
+    private void Exec(string sql)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
 
     // The only reliable way to tell "wrong/no key" apart from "fine" with SQLCipher:
     // try to actually read something. An encrypted file opened with the wrong key (or
@@ -207,14 +257,16 @@ public sealed class EventsRepository : IDisposable
     }
 
     /// <summary>History page: accepted events whose ReceivedLocal falls within [from, to], newest first.</summary>
-    public List<DraxEventRow> GetHistory(DateTime from, DateTime to)
+    public List<DraxEventRow> GetHistory(DateTime from, DateTime to, int limit = int.MaxValue)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             SELECT * FROM Events
             WHERE Accepted = 1 AND ReceivedLocal >= $from AND ReceivedLocal <= $to
-            ORDER BY ReceivedLocal DESC;
+            ORDER BY ReceivedLocal DESC
+            LIMIT $limit;
             """;
+        cmd.Parameters.AddWithValue("$limit", limit);
         cmd.Parameters.AddWithValue("$from", from.ToString("O"));
         cmd.Parameters.AddWithValue("$to", to.ToString("O"));
         return ReadRows(cmd);

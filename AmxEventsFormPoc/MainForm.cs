@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using AmxEventsFormPoc.FloorPlan;
@@ -125,7 +126,7 @@ public partial class MainForm : Form
 
         TopMost = true;
 
-        var bmp = new Bitmap(@"Icons\Events.png");
+        var bmp = IconImage("Events.png");
         bmp.MakeTransparent(Color.White);
         btEvents.Image = bmp;
         btEvents.FlatStyle = FlatStyle.Flat;
@@ -135,7 +136,7 @@ public partial class MainForm : Form
         btEvents.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
         btEvents.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
 
-        bmp = new Bitmap(@"Icons\History.png");
+        bmp = IconImage("History.png");
         bmp.MakeTransparent(Color.White);
         btHistory.Image = bmp;
         btHistory.FlatStyle = FlatStyle.Flat;
@@ -145,7 +146,7 @@ public partial class MainForm : Form
         btHistory.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
         btHistory.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
 
-        bmp = new Bitmap(@"Icons\Back.png");
+        bmp = IconImage("Back.png");
         bmp.MakeTransparent(Color.White);
         btBack.Image = bmp;
         btBack.FlatStyle = FlatStyle.Flat;
@@ -157,7 +158,7 @@ public partial class MainForm : Form
         btBack.Click += (_, _) => ShowEventsPage(); // only meaningful action it has right now: leave the History page
         btEvents.Click += (_, _) => ShowEventsPage();
 
-        bmp = new Bitmap(@"Icons\Forward.png");
+        bmp = IconImage("Forward.png");
         bmp.MakeTransparent(Color.White);
         btForward.Image = bmp;
         btForward.FlatStyle = FlatStyle.Flat;
@@ -198,13 +199,14 @@ public partial class MainForm : Form
         // was still "not accepted" from the last run — so Current Events survives an
         // app restart instead of starting empty every time.
         // _repo is opened in BuildPlanPage above (the floor plan tables share its file).
-        _allEvents.AddRange(_repo.GetCurrentEvents());
+        Db(() => _allEvents.AddRange(_repo.GetCurrentEvents()), "reading the current events");
 
         // _mqtt has to exist before the first ApplyFilter()/UpdateStatusBar() call
         // below, since UpdateStatusBar reads _mqtt.Panels/_mqtt.IsConnected.
         _mqtt = new MqttEventsClient(MqttSettings.Load());
         _mqtt.StateChanged += OnMqttStateChanged;
         _mqtt.EventReceived += OnMqttEventReceived;
+        _eventTimer.Tick += (_, _) => ProcessPendingEvents();
 
         ApplyFilter();
 
@@ -287,7 +289,7 @@ public partial class MainForm : Form
     // opened here, first (its Initialize does SQLCipher's one-time setup).
     private void BuildPlanPage()
     {
-        btPlan.Image = new Bitmap(@"Icons\Plan.png");
+        btPlan.Image = IconImage("Plan.png");
         btPlan.Font = btHistory.Font;
         btPlan.Size = btHistory.Size;
         btPlan.Margin = btHistory.Margin;
@@ -303,9 +305,7 @@ public partial class MainForm : Form
         pnlStatus.Controls.Add(btPlan);
         pnlStatus.Controls.SetChildIndex(btPlan, pnlStatus.Controls.GetChildIndex(btHistory) + 1);
 
-        _repo = new EventsRepository { EncryptionKey = EventsDbEncryptionKey };
-        _repo.Initialize();
-        _planRepo = new FloorPlanRepository(EventsDbEncryptionKey);
+        OpenDatabases();
         _planPage = new FloorPlanPage(_planRepo) { Visible = false };
         BuildAlarmSounds();
         _planPage.UndockRequested += TogglePlanWindow;
@@ -313,7 +313,10 @@ public partial class MainForm : Form
         Controls.Add(_planPage);
         Shown += async (_, _) =>
         {
-            await _planPage.InitialiseAsync();
+            // A fault loading the plans mustn't leave the plan without the alarms that
+            // are already active.
+            try { await _planPage.InitialiseAsync(); }
+            catch (Exception ex) { Program.LogError(ex, "loading the floor plans"); }
             _planPage.LoadActiveEvents(_allEvents);
         };
     }
@@ -341,6 +344,84 @@ public partial class MainForm : Form
             dlg.ShowDialog(this);
             _sounds.Refresh(_allEvents);
         });
+    }
+
+    // Icons from the app's own folder, not the working folder (a Startup-folder or
+    // scheduled-task launch runs elsewhere).  A missing icon leaves the button plain.
+    private static Bitmap IconImage(string name)
+    {
+        try { return new Bitmap(Path.Combine(AppContext.BaseDirectory, "Icons", name)); }
+        catch (Exception ex) { Program.LogError(ex, "icon " + name); return new Bitmap(1, 1); }
+    }
+
+    // Opens events.db.  If it can't be read (damaged, or encrypted with another key) it
+    // is set aside and a fresh one started; if even that fails (disk, permissions),
+    // the databases run in memory.  Either way the desk comes up and listens for events.
+    private void OpenDatabases()
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            string? path = attempt == 2 ? EventsRepository.InMemory : null;
+            try
+            {
+                _repo = new EventsRepository(path) { EncryptionKey = EventsDbEncryptionKey };
+                _repo.Initialize();
+                _planRepo = new FloorPlanRepository(EventsDbEncryptionKey, path);
+                if (attempt == 2) ShowDbWarning("Events can’t be saved on this PC, so they won’t be kept after the app closes.  Details are in " + Program.CrashLog);
+                return;
+            }
+            catch (Exception ex) when (attempt < 2)
+            {
+                Program.LogError(ex, "opening events.db");
+                _repo?.Dispose();
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                if (attempt == 0)
+                {
+                    try
+                    {
+                        var db = _repo?.DatabasePath;
+                        if (db != null && File.Exists(db))
+                        {
+                            var aside = Path.ChangeExtension(db, $".unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.db");
+                            File.Move(db, aside);
+                            ShowDbWarning($"The events database couldn’t be read, so a new one was started.  The old one is kept as {Path.GetFileName(aside)}.");
+                        }
+                    }
+                    catch (Exception moveEx) { Program.LogError(moveEx, "setting events.db aside"); }
+                }
+            }
+        }
+    }
+
+    // A database call that mustn't stop events: on failure it is logged once per
+    // kind of failure and a warning shows in the footer.
+    private string? _lastDbError;
+    private void Db(Action action, string what)
+    {
+        try
+        {
+            action();
+            if (_lastDbError != null) { _lastDbError = null; lblDbWarning.Visible = false; }
+        }
+        catch (Exception ex)
+        {
+            if (_lastDbError != ex.Message) Program.LogError(ex, what);
+            _lastDbError = ex.Message;
+            ShowDbWarning($"Events are still showing, but {what} failed: {ex.Message}");
+        }
+    }
+
+    private readonly Label lblDbWarning = new()
+    {
+        AutoSize = true, Visible = false, ForeColor = Color.White, BackColor = Color.Firebrick,
+        Padding = new Padding(6, 2, 6, 2), Margin = new Padding(16, 2, 0, 0),
+    };
+
+    private void ShowDbWarning(string text)
+    {
+        if (!pnlFooter.Controls.Contains(lblDbWarning)) pnlFooter.Controls.Add(lblDbWarning);
+        lblDbWarning.Text = text;
+        lblDbWarning.Visible = true;
     }
 
     private void ShowPlanPage()
@@ -409,6 +490,9 @@ public partial class MainForm : Form
         eventsGrid.BringToFront();
     }
 
+    // A year's history could be hundreds of thousands of rows, all read on the UI thread.
+    private const int HistoryLimit = 5000;
+
     private void RunHistorySearch()
     {
         // dtHistoryFrom/dtHistoryTo are date-only pickers, so push "To" to the very
@@ -419,11 +503,12 @@ public partial class MainForm : Form
 
         _historyRows.RaiseListChangedEvents = false;
         _historyRows.Clear();
-        foreach (var row in _repo.GetHistory(from, to)) _historyRows.Add(row);
+        Db(() => { foreach (var row in _repo.GetHistory(from, to, HistoryLimit)) _historyRows.Add(row); }, "searching the history");
         _historyRows.RaiseListChangedEvents = true;
         _historyRows.ResetBindings();
 
-        lblHistoryCount.Text = _historyRows.Count == 1 ? "1 event" : $"{_historyRows.Count} events";
+        lblHistoryCount.Text = _historyRows.Count >= HistoryLimit ? $"The latest {HistoryLimit:N0} events: narrow the dates to see earlier ones"
+                             : _historyRows.Count == 1 ? "1 event" : $"{_historyRows.Count} events";
     }
 
     // --- MQTT callbacks: these fire on a background thread (MQTTnet's own),
@@ -435,7 +520,7 @@ public partial class MainForm : Form
         if (IsDisposed) return;
         if (InvokeRequired)
         {
-            try { BeginInvoke(new Action(OnMqttStateChanged)); } catch (ObjectDisposedException) { }
+            try { BeginInvoke(new Action(OnMqttStateChanged)); } catch (ObjectDisposedException) { } catch (InvalidOperationException) { }
             return;
         }
 
@@ -447,10 +532,40 @@ public partial class MainForm : Form
         if (IsDisposed) return;
         if (InvokeRequired)
         {
-            try { BeginInvoke(new Action(() => OnMqttEventReceived(row))); } catch (ObjectDisposedException) { }
+            try { BeginInvoke(new Action(() => OnMqttEventReceived(row))); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }   // window closing: no handle any more
             return;
         }
 
+        // Handled in batches: a burst of hundreds of events is saved in one database
+        // transaction and the list and plan are redrawn once, instead of per event.
+        // A lone event waits at most 100 ms.
+        _pendingEvents.Add(row);
+        if (!_eventTimer.Enabled) _eventTimer.Start();
+    }
+
+    private readonly List<DraxEventRow> _pendingEvents = new();
+    private readonly System.Windows.Forms.Timer _eventTimer = new() { Interval = 100 };
+
+    private void ProcessPendingEvents()
+    {
+        _eventTimer.Stop();
+        if (_pendingEvents.Count == 0 || IsDisposed) return;
+        var batch = _pendingEvents.ToList();
+        _pendingEvents.Clear();
+
+        bool inTransaction = false;
+        Db(() => { _repo.BeginBatch(); inTransaction = true; }, "saving events");
+        foreach (var row in batch) ProcessEvent(row);
+        if (inTransaction) Db(_repo.CommitBatch, "saving events");
+
+        ApplyFilter();
+        _planPage.OnEvents(batch);
+    }
+
+    private void ProcessEvent(DraxEventRow row)
+    {
         bool repeat = row.On && IsDuplicateActiveRow(row);
         if (row.On)
         {
@@ -463,12 +578,14 @@ public partial class MainForm : Form
                 // Recorded as "not accepted" the moment it arrives, so it's on Current
                 // Events (and survives a restart) regardless of whether an operator
                 // ever actually looks at it.
-                _repo.Insert(row); // stamps row.Id with the new database row's id
                 // Newest first, same as DraxView's EventStore.  No cap: everything here
                 // is still active and not accepted, and dropping the oldest could drop
                 // the first fire (it would also stop its sound).  Accepting or clearing
                 // is what removes a row.
                 _allEvents.Insert(0, row);
+                // Shown (and sounded) first, saved second: a database fault mustn't
+                // lose the alarm.  Insert stamps row.Id with the database row's id.
+                Db(() => _repo.Insert(row), "saving an event");
             }
         }
         else
@@ -479,12 +596,9 @@ public partial class MainForm : Form
             // The point clearing itself is what moves it to History here (per the
             // "auto-moves to History" behaviour) — no operator click required — so the
             // matching database row is marked Accepted at the same time.
-            _repo.AcceptMatching(row);
+            Db(() => _repo.AcceptMatching(row), "saving a cleared event");
             RemoveMatchingOnRow(row);
         }
-
-        ApplyFilter();
-        _planPage.OnEvent(row);
 
         // A panel re-announcing a point already showing doesn't sound again (or undo
         // a Silence); anything new does.
@@ -566,6 +680,8 @@ public partial class MainForm : Form
         }
     }
 
+    private Font? _boldGridFont;
+
     private void EventsGrid_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
     {
         if (e.RowIndex < 0 || e.RowIndex >= _visibleEvents.Count) return;
@@ -583,18 +699,26 @@ public partial class MainForm : Form
 
         if (row.On && (row.Family == "alarm" || row.Family == "fault"))
         {
-            e.CellStyle.Font = new Font(eventsGrid.Font, FontStyle.Bold);
+            e.CellStyle.Font = _boldGridFont ??= new Font(eventsGrid.Font, FontStyle.Bold);
         }
     }
 
-    protected override async void OnFormClosed(FormClosedEventArgs e)
+    // Synchronous, so the databases and sound are really closed before the process
+    // ends (an async void here never got past its first await once the message loop
+    // stopped).  MQTT gets three seconds to disconnect, off the UI thread.
+    protected override void OnFormClosed(FormClosedEventArgs e)
     {
         base.OnFormClosed(e);
         UninstallLowLevelKeyboardHook();
-        if (_mqtt != null) await _mqtt.DisposeAsync();
+        _eventTimer.Stop();
+        ProcessPendingEvents();
+        try { if (_mqtt != null) Task.Run(() => _mqtt.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3)); }
+        catch (Exception ex) { Program.LogError(ex, "closing MQTT"); }
+        _eventTimer.Dispose();
         _sounds?.Dispose();
         _planRepo?.Dispose();
         _repo?.Dispose();
+        _boldGridFont?.Dispose();
     }
 
     private void helpToolStripMenuItem_Click(object sender, EventArgs e)
@@ -646,7 +770,7 @@ public partial class MainForm : Form
 
         // Manual "Accept the Alarm": mark it accepted in the database (so it's on
         // History from now on) and drop it off Current Events immediately.
-        _repo.Accept(row.Id);
+        Db(() => _repo.Accept(row.Id), "saving an accept");
         _allEvents.Remove(row);
         ApplyFilter();
         _sounds.Refresh(_allEvents);   // stops once nothing that repeats is left
@@ -661,7 +785,7 @@ public partial class MainForm : Form
         // action above) rather than just removing it from the in-memory list, so it
         // doesn't come back as a dangling Current Event the next time the app starts,
         // and still turns up on History the same way an accepted alarm would.
-        _repo.Accept(row.Id);
+        Db(() => _repo.Accept(row.Id), "saving a clear");
         _allEvents.Remove(row);
         ApplyFilter();
         _sounds.Refresh(_allEvents);

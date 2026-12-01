@@ -28,14 +28,34 @@ public sealed class ImagePlan : IPlanSource
 
     private ImagePlan(string path) => Path = path;
 
+    // Longest side kept in memory: 6,000 px is about 144 MB.
+    private const int MaxSide = 6000;
+
     public static ImagePlan Load(string path)
     {
         var sw = Stopwatch.StartNew();
         var plan = new ImagePlan(path);
         using var data = SKData.Create(path) ?? throw new IOException("Could not open " + path);
-        plan._image = SKImage.FromEncodedData(data) ?? throw new InvalidDataException("Not a picture Skia can read: " + System.IO.Path.GetFileName(path));
-        plan.Extents = new SKRect(0, 0, plan._image.Width, plan._image.Height);
-        plan.Description = $"picture {plan._image.Width:N0} x {plan._image.Height:N0} px, read in {sw.Elapsed.TotalSeconds:F1} s";
+        using var codec = SKCodec.Create(data) ?? throw new InvalidDataException("Not a picture Skia can read: " + System.IO.Path.GetFileName(path));
+        var size = codec.Info;
+        // A very large picture is decoded smaller (a 20,000 px scan would need well over
+        // a gigabyte).  Extents stay the full size, so device positions don't change:
+        // Record draws the smaller picture over the same area.
+        float scale = Math.Min(1f, (float)MaxSide / Math.Max(size.Width, size.Height));
+        if (scale < 1f)
+        {
+            var dims = codec.GetScaledDimensions(scale);
+            using var bitmap = SKBitmap.Decode(codec, size.WithSize(dims.Width, dims.Height))
+                               ?? throw new InvalidDataException("Could not read " + System.IO.Path.GetFileName(path));
+            plan._image = SKImage.FromBitmap(bitmap);
+        }
+        else
+        {
+            plan._image = SKImage.FromEncodedData(data) ?? throw new InvalidDataException("Not a picture Skia can read: " + System.IO.Path.GetFileName(path));
+        }
+        plan.Extents = new SKRect(0, 0, size.Width, size.Height);
+        plan.Description = $"picture {size.Width:N0} x {size.Height:N0} px" + (scale < 1f ? $" (shown at {plan._image.Width:N0} x {plan._image.Height:N0})" : "") +
+                           $", read in {sw.Elapsed.TotalSeconds:F1} s";
         return plan;
     }
 
