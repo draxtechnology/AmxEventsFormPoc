@@ -352,11 +352,13 @@ dotnet run --project AmxEventsFormPoc
 
 ## Building a standalone .exe
 
+Double-click `publish.cmd` in the repo folder, or run
+
 ```
 dotnet publish AmxEventsFormPoc -c Release
 ```
 
-(or Publish in Visual Studio).  The csproj makes publishing produce ONE
+(Publish in Visual Studio works too, unless an old publish profile overrides it).  The csproj makes publishing produce ONE
 `AmxEventsFormPoc.exe` with .NET built in: copy it to any 64-bit Windows PC
 and double-click it, nothing to install.  The icons and a default
 `appsettings.json` travel inside it.  To point it at a different broker,
