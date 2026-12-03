@@ -9,14 +9,17 @@
     <RootNamespace>AmxEventsFormPoc</RootNamespace>
     <AssemblyName>AmxEventsFormPoc</AssemblyName>
 <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <!-- Always 64-bit Windows, for builds as well as publishing: Visual Studio builds
+         first and then publishes from that build, so the two have to agree or
+         publishing fails with NETSDK1047. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
 
   <!-- Publishing (dotnet publish -c Release, or Publish in Visual Studio) makes ONE
        AmxEventsFormPoc.exe with .NET built in: copy it to any 64-bit Windows PC and
        run it, nothing to install.  Icons and appsettings.json travel inside it.
-       Ordinary builds are unchanged.  _IsPublishing is set by dotnet publish (.NET 8+). -->
+       Ordinary builds stay framework-dependent.  _IsPublishing is set by dotnet publish (.NET 8+). -->
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
