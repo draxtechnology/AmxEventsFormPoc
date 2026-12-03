@@ -17,8 +17,8 @@ namespace AmxEventsFormPoc;
 //   Demo > Clear all ...              clears every made-up event with a reset.
 // All of it works only in demo mode, so a live desk can't raise a made-up event.
 // Every made-up event shows panel "Test", and the title bar says DEMO MODE.
-// Switching demo mode on needs an Engineer (it's a setting that sticks, and travels
-// with Plan > Export site); "--demo" on the command line turns it on for that run.
+// Switching demo mode on needs an Engineer; it's a setting that sticks until it is
+// switched off, and travels with Plan > Export site.
 public partial class MainForm
 {
     private const string DemoSetting = "DemoMode";
@@ -57,7 +57,7 @@ public partial class MainForm
 
         bool saved = false;
         try { saved = _planRepo.GetSetting(DemoSetting) == "1"; } catch (Exception ex) { Program.LogError(ex, "reading demo mode"); }
-        SetDemoMode(Program.DemoArg || saved, save: false);
+        SetDemoMode(saved, save: false);
     }
 
     private void SetDemoMode(bool on, bool save)

@@ -396,5 +396,4 @@ mode the app doesn't connect to one.
 
 All of these work only in demo mode, so a live desk can't raise a made-up
 event.  Made-up events show panel "Test", and the title bar says DEMO MODE.
-The setting sticks until switched off; `AmxEventsFormPoc.exe --demo` turns it
-on for one run.
+The setting sticks until it is switched off on the same menu.

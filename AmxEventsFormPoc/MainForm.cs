@@ -210,7 +210,7 @@ public partial class MainForm : Form
 
         ApplyFilter();
 
-        // Demo mode (Demo menu, or --demo) runs on made-up events and doesn't go
+        // Demo mode (Demo menu) runs on made-up events and doesn't go
         // looking for a broker.
         BuildDemo();
         if (!_demoMode) StartMqtt();
