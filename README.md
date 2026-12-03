@@ -380,14 +380,19 @@ under `%LOCALAPPDATA%\AmxEventsFormPoc`, never deleted.
 
 ## AMX's own symbols
 
-**Plan > Import AMX backup** also copies AMX's symbol pictures out of the backup
-(its `Symbols` folder, as in `C:\AMX1\Data\Symbols`), so devices show the
-symbols the site already knows from AMX rather than "?".  A device whose AMX
-symbol has no picture in the backup still shows "?".  Choosing a symbol in a
-device's details overrides AMX's for every device with that AMX symbol;
-choosing Unassigned goes back to AMX's.  The pictures travel with
-**Plan > Export site**.  A site imported before this needs importing again to
-pick them up.
+**Plan > Import AMX backup** also brings AMX's symbols across from the backup's
+`Symbols` folder (as in `C:\AMX1\Data\Symbols`).  `Symbols\Symbol.idx` says
+which picture each symbol uses in each state: "ASD" is a white box normally,
+red in alarm, orange in pre-alarm and blue when isolated.  So devices look as
+they do in AMX, and in an alarm, pre-alarm, fault or disablement they swap to
+that state's picture, alternating with the normal one, as AMX does.  A symbol
+with no normal picture (an area that only shows when something happens) keeps
+the plan's own symbol until then.
+
+Choosing a symbol in a device's details overrides AMX's for every device with
+that AMX symbol; choosing Unassigned goes back to AMX's.  The pictures travel
+with **Plan > Export site**.  A site imported before this needs importing
+again to pick them up.
 
 ## Demo mode, with no panel, service or broker
 

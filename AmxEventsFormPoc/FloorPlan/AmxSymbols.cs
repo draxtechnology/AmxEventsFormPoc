@@ -63,11 +63,12 @@ public static class AmxSymbols
 
     // Draws a symbol centred on (x, y), r pixels in radius. `flash` is the blink
     // phase for active states: the halo shows on alternate ticks.
-    // An AMX symbol picture centred on (x, y), `size` pixels on its longer side.  The
-    // state shows as on the plan's own symbols: a halo in the state colour on the
-    // flash, and a ring in that colour all the time, so it reads between flashes.
+    // An AMX symbol picture centred on (x, y), `size` pixels on its longer side.  An
+    // active state shows a halo in the state colour on the flash, and, when the symbol
+    // has no picture of its own for that state (`ring`), a ring in that colour all the
+    // time so it reads between flashes.
     public static void DrawImage(SKCanvas canvas, SKImage image, float x, float y, float size,
-                                 DeviceState state, bool flash, bool selected)
+                                 DeviceState state, bool flash, bool selected, bool ring = true)
     {
         float k = size / Math.Max(image.Width, image.Height);
         float w = image.Width * k, h = image.Height * k;
@@ -79,10 +80,10 @@ public static class AmxSymbols
             canvas.DrawCircle(x, y, reach * 1.9f, fill);
         }
         canvas.DrawImage(image, new SKRect(x - w / 2, y - h / 2, x + w / 2, y + h / 2), new SKSamplingOptions(SKFilterMode.Linear));
-        if (state != DeviceState.Normal)
+        if (state != DeviceState.Normal && ring)
         {
-            using var ring = new SKPaint { Style = SKPaintStyle.Stroke, IsAntialias = true, StrokeWidth = Math.Max(2, reach / 5), Color = StateColor(state) };
-            canvas.DrawCircle(x, y, reach * 1.25f, ring);
+            using var stateRing = new SKPaint { Style = SKPaintStyle.Stroke, IsAntialias = true, StrokeWidth = Math.Max(2, reach / 5), Color = StateColor(state) };
+            canvas.DrawCircle(x, y, reach * 1.25f, stateRing);
         }
         if (selected)
         {

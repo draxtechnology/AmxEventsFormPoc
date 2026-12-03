@@ -15,8 +15,10 @@ public sealed class PlotItem
     public float X { get; set; }
     public float Y { get; set; }
     public AmxSymbol Symbol { get; set; }
-    // AMX's own picture for the device's symbol, drawn instead of Symbol (AMX imports).
+    // AMX's own pictures for the device's symbol, drawn instead of Symbol (AMX
+    // imports): its normal picture, and its picture for the current state.
     public SKImage? Image { get; set; }
+    public SKImage? StateImage { get; set; }
     public DeviceState State { get; set; }
 }
 
@@ -234,12 +236,19 @@ public sealed class PlanCanvas : Control
         {
             var s = PlanToScreen(item.X, item.Y);
             if (s.X < -40 || s.Y < -40 || s.X > Width + 40 || s.Y > Height + 40) continue;
-            if (item.Image != null)
+            // AMX's pictures: in an active state its state picture, alternating with the
+            // normal one on the flash, as AMX does; with no state picture, the normal
+            // one with a ring in the state colour.
+            var picture = item.State != DeviceState.Normal && item.StateImage != null
+                ? (_flash || item.Image == null ? item.StateImage : item.Image)
+                : item.Image;
+            if (picture != null)
             {
                 // At its AMX size on the page, scaled with the plan, but never so small
                 // it's lost or so big it covers the floor when zoomed in on an alarm.
-                float size = Math.Clamp(Math.Max(item.Image.Width, item.Image.Height) * _scale, r * 1.6f, r * 4f);
-                AmxSymbols.DrawImage(canvas, item.Image, s.X, s.Y, size, item.State, _flash, item.Key == _selected);
+                float size = Math.Clamp(Math.Max(picture.Width, picture.Height) * _scale, r * 1.6f, r * 4f);
+                AmxSymbols.DrawImage(canvas, picture, s.X, s.Y, size, item.State, _flash, item.Key == _selected,
+                                     ring: item.StateImage == null);
             }
             else AmxSymbols.Draw(canvas, item.Symbol, s.X, s.Y, r, item.State, _flash, item.Key == _selected);
         }

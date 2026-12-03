@@ -1831,35 +1831,69 @@ public sealed class FloorPlanPage : UserControl
     // Where an AMX backup's symbol pictures were copied to (Plan > Import AMX backup).
     public const string AmxSymbolsSetting = "AmxSymbols";
     private string? _amxSymbolsFolder;
-    private readonly Dictionary<int, SKImage?> _amxImages = new();
+    // Symbol id -> state ("Normal", "Alarm", "PreAlarm", "Fault", "Disabled") -> picture
+    // file, from symbols.json in that folder.  Null until read.
+    private Dictionary<string, Dictionary<string, string>>? _amxSymbolMap;
+    private readonly Dictionary<string, SKImage?> _amxImages = new(StringComparer.OrdinalIgnoreCase);
 
     private void ResetAmxImages()
     {
         foreach (var img in _amxImages.Values) img?.Dispose();
         _amxImages.Clear();
         _amxSymbolsFolder = null;
+        _amxSymbolMap = null;
     }
 
-    // A device from an AMX backup is drawn with AMX's own picture for its symbol,
-    // unless a symbol has been chosen for it here (choosing Unassigned goes back to
-    // AMX's).  Null for anything else, which is drawn with the plan's own symbols.
-    private SKImage? AmxImage(PanelDevice d)
+    // A device from an AMX backup is drawn with AMX's own pictures: its symbol's
+    // normal picture, and in an alarm, fault or disablement that state's picture,
+    // alternating with the normal one as AMX does.  Unless a symbol has been chosen
+    // for it here (choosing Unassigned goes back to AMX's).  Nulls mean the plan's own
+    // symbol is drawn instead.
+    private (SKImage? Normal, SKImage? State) AmxImages(PanelDevice d, DeviceState state)
     {
-        if (d.Format != "AMX" || d.DeviceId <= 0) return null;
-        if (_symbolMap.TryGetValue(d.SymbolCode, out var chosen) && chosen != AmxSymbol.Unassigned) return null;
+        if (d.Format != "AMX" || d.DeviceId <= 0) return (null, null);
+        if (_symbolMap.TryGetValue(d.SymbolCode, out var chosen) && chosen != AmxSymbol.Unassigned) return (null, null);
         _amxSymbolsFolder ??= _repo.GetSetting(AmxSymbolsSetting) ?? "";
-        if (_amxSymbolsFolder.Length == 0) return null;
-        if (_amxImages.TryGetValue(d.DeviceId, out var cached)) return cached;
-        SKImage? image = null;
-        foreach (var ext in AmxBackup.SymbolExtensions)
+        if (_amxSymbolsFolder.Length == 0) return (null, null);
+        if (_amxSymbolMap == null)
         {
-            var file = Path.Combine(_amxSymbolsFolder, $"S{d.DeviceId:00000}.{ext}");
-            if (!File.Exists(file)) continue;
-            try { using var data = SKData.Create(file); image = data == null ? null : SKImage.FromEncodedData(data); }
-            catch (Exception ex) { Program.LogError(ex, "reading AMX symbol " + file); }
-            break;
+            _amxSymbolMap = new();
+            try
+            {
+                var json = Path.Combine(_amxSymbolsFolder, AmxBackup.SymbolsMapFile);
+                if (File.Exists(json))
+                    _amxSymbolMap = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(json)) ?? new();
+            }
+            catch (Exception ex) { Program.LogError(ex, "reading the AMX symbol list"); }
         }
-        _amxImages[d.DeviceId] = image;
+        // An import from before symbols.json: the picture named after the id.
+        if (!_amxSymbolMap.TryGetValue(d.DeviceId.ToString(), out var pictures))
+            pictures = new() { ["Normal"] = AmxBackup.SymbolExtensions.Select(x => $"S{d.DeviceId:00000}.{x}").FirstOrDefault(n => File.Exists(Path.Combine(_amxSymbolsFolder, n))) ?? "" };
+        var normal = Picture(pictures.GetValueOrDefault("Normal"));
+        var active = state switch
+        {
+            DeviceState.Alarm => "Alarm",
+            DeviceState.PreAlarm => "PreAlarm",
+            DeviceState.Fault => "Fault",
+            DeviceState.Disabled => "Disabled",
+            _ => null,
+        };
+        var stateImage = active == null ? null : Picture(pictures.GetValueOrDefault(active));
+        return (normal, stateImage);
+    }
+
+    private SKImage? Picture(string? file)
+    {
+        if (string.IsNullOrEmpty(file) || _amxSymbolsFolder == null) return null;
+        if (_amxImages.TryGetValue(file, out var cached)) return cached;
+        SKImage? image = null;
+        var path = Path.Combine(_amxSymbolsFolder, Path.GetFileName(file));
+        try
+        {
+            if (File.Exists(path)) { using var data = SKData.Create(path); image = data == null ? null : SKImage.FromEncodedData(data); }
+        }
+        catch (Exception ex) { Program.LogError(ex, "reading AMX symbol " + path); }
+        _amxImages[file] = image;
         return image;
     }
 
@@ -1877,10 +1911,11 @@ public sealed class FloorPlanPage : UserControl
                 X = (float)(p.X - _plan.OriginX),
                 Y = (float)(p.Y - _plan.OriginY),
                 Symbol = SymbolFor(d),
-                Image = AmxImage(d),
                 State = _states.TryGetValue(p.Key, out var s) ? s : DeviceState.Normal,
             });
         }
+        foreach (var item in items)
+            if (_devices.TryGetValue(item.Key, out var dev)) (item.Image, item.StateImage) = AmxImages(dev, item.State);
         _canvas.SetItems(items);
         _list.Invalidate();
     }

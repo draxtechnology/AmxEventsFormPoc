@@ -132,30 +132,105 @@ public sealed class AmxBackup
         return target;
     }
 
-    // AMX's own symbol pictures (Symbols/S000nn.gif, .jpg or .bmp, as AMX draws them),
-    // copied out of the backup into `folder` for the symbol numbers given.  Returns
-    // how many were found.  A number with no picture is left out.
-    public static int ExtractSymbols(string backupPath, IEnumerable<int> numbers, string folder)
+    // AMX's symbol definitions, from Symbols/Symbol.idx.  A page stores a symbol's id;
+    // the definition names its picture in each state ("ASD": S00024.gif normally,
+    // S00025.gif in alarm, S00074.gif in pre-alarm...), which AMX swaps between.
+    //   u16 ids, one per entry, from the start of the file
+    //   from offset 64000, one 704-byte entry per id: name[32], normal picture[12],
+    //   normal label[24], then up to 8 state records of 72 bytes: picture[12],
+    //   label[24], and other fields not needed here.
+    public sealed record SymbolDef(int Id, string Name, string Normal, IReadOnlyDictionary<string, string> States);
+
+    // The plan's states, from AMX's state labels ("Pre Alarm", "Isolated", "FIRE"...).
+    public static string? PlanState(string label)
+    {
+        var l = label.ToLowerInvariant();
+        if (l.Contains("pre")) return "PreAlarm";
+        if (l.Contains("alarm") || l.Contains("fire")) return "Alarm";
+        if (l.Contains("fault")) return "Fault";
+        if (l.Contains("isol") || l.Contains("disab")) return "Disabled";
+        return null;   // test mode, contamination, maintenance: not shown on the plan
+    }
+
+    public static Dictionary<int, SymbolDef> ReadSymbolIndex(byte[] idx)
+    {
+        const int First = 64000, Size = 704;
+        var defs = new Dictionary<int, SymbolDef>();
+        int count = idx.Length > First ? (idx.Length - First) / Size : 0;
+        for (int k = 0; k < count && 2 * k + 1 < First; k++)
+        {
+            int id = BitConverter.ToUInt16(idx, 2 * k);
+            int e = First + k * Size;
+            var states = new Dictionary<string, string>();
+            for (int o = e + 68; o + 72 <= e + 644; o += 72)
+            {
+                var picture = Text(idx, o, 12);
+                if (picture.Length == 0) continue;
+                if (PlanState(Text(idx, o + 12, 24)) is { } state) states.TryAdd(state, picture);
+            }
+            defs.TryAdd(id, new SymbolDef(id, Text(idx, e, 32), Text(idx, e + 32, 12), states));
+        }
+        return defs;
+
+        static string Text(byte[] b, int o, int n)
+        {
+            int end = Array.IndexOf(b, (byte)0, o, n);
+            return Encoding.Latin1.GetString(b, o, (end < 0 ? o + n : end) - o).Trim();
+        }
+    }
+
+    // AMX's symbol pictures for the symbol ids given, copied out of the backup into
+    // `folder`, with symbols.json there saying which picture is which (id, then
+    // "Normal", "Alarm", "PreAlarm", "Fault", "Disabled").  A backup without
+    // Symbol.idx falls back to S000nn named by id.  Returns how many symbols have a
+    // picture.
+    public static int ExtractSymbols(string backupPath, IEnumerable<int> ids, string folder)
     {
         using var zip = ZipFile.OpenRead(backupPath);
         var entries = zip.Entries
             .Where(e => e.FullName.StartsWith("Symbols/", StringComparison.OrdinalIgnoreCase))
-            .GroupBy(e => e.FullName.ToLowerInvariant())
+            .GroupBy(e => e.Name.ToLowerInvariant())
             .ToDictionary(g => g.Key, g => g.First());
-        Directory.CreateDirectory(folder);
-        int found = 0;
-        foreach (var number in numbers.Distinct())
+        Dictionary<int, SymbolDef> defs = new();
+        if (entries.TryGetValue("symbol.idx", out var idxEntry))
         {
-            foreach (var ext in SymbolExtensions)
-            {
-                if (!entries.TryGetValue($"symbols/s{number:00000}.{ext}", out var entry)) continue;
-                entry.ExtractToFile(System.IO.Path.Combine(folder, $"S{number:00000}.{ext}"), overwrite: true);
-                found++;
-                break;
-            }
+            using var s = idxEntry.Open();
+            using var m = new MemoryStream();
+            s.CopyTo(m);
+            defs = ReadSymbolIndex(m.ToArray());
         }
-        return found;
+        Directory.CreateDirectory(folder);
+        var map = new Dictionary<string, Dictionary<string, string>>();
+        foreach (var id in ids.Distinct())
+        {
+            var pictures = new Dictionary<string, string>();
+            if (defs.TryGetValue(id, out var def))
+            {
+                if (def.Normal.Length > 0) pictures["Normal"] = def.Normal;
+                foreach (var (state, picture) in def.States) pictures[state] = picture;
+            }
+            else
+            {
+                var named = SymbolExtensions.Select(x => $"S{id:00000}.{x}").FirstOrDefault(n => entries.ContainsKey(n.ToLowerInvariant()));
+                if (named != null) pictures["Normal"] = named;
+            }
+            var copied = new Dictionary<string, string>();
+            foreach (var (state, picture) in pictures)
+            {
+                // File name only: a name from the backup must not write outside the folder.
+                var name = System.IO.Path.GetFileName(picture);
+                if (!entries.TryGetValue(name.ToLowerInvariant(), out var entry)) continue;
+                var target = System.IO.Path.Combine(folder, name);
+                if (!File.Exists(target)) entry.ExtractToFile(target, overwrite: true);
+                copied[state] = name;
+            }
+            if (copied.Count > 0) map[id.ToString()] = copied;
+        }
+        File.WriteAllText(System.IO.Path.Combine(folder, SymbolsMapFile), System.Text.Json.JsonSerializer.Serialize(map));
+        return map.Count;
     }
+
+    public const string SymbolsMapFile = "symbols.json";
 
     public static readonly string[] SymbolExtensions = { "gif", "jpg", "bmp" };
 
