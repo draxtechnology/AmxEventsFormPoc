@@ -23,7 +23,6 @@ public sealed class FloorPlanPage : UserControl
     // it had come from the panel, so the list, sounds and plan all respond.  Lets the
     // desk be shown, or an engineer check a plan, with no panel or service running.
     public event Action<DraxEventRow>? TestEvent;
-    public event Action? TestResetRequested;
     // A site has been unpacked for import; the host restarts the app to swap it in.
     public event Action? RestartRequested;
 
@@ -122,7 +121,7 @@ public sealed class FloorPlanPage : UserControl
     private readonly FlowLayoutPanel _sButtons = new() { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft };
     private readonly Button _sClose = new() { Text = "Close", Width = 80 };
     private readonly Button _sRemove = new() { Text = "Remove from plan", Width = 130 };
-    // Engineers only: raise a test alarm on this device (cleared by Plan > Reset test alarms).
+    // Demo mode only: raise a test alarm on this device (cleared by Demo > Clear all).
     private readonly FlowLayoutPanel _sTests = new() { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Visible = false };
     private readonly Button _sTestFire = new() { Text = "Test fire", Width = 100 };
     private readonly Button _sTestFault = new() { Text = "Test fault", Width = 100 };
@@ -487,7 +486,6 @@ public sealed class FloorPlanPage : UserControl
         _accountsItem = plan.DropDownItems.Add("Accounts...", null, (_, _) => ManageAccounts());
         _passwordItem = plan.DropDownItems.Add("Change my password...", null, (_, _) => ChangeOwnPassword());
         plan.DropDownItems.Add(new ToolStripSeparator());
-        EditSync("Reset test alarms", () => TestResetRequested?.Invoke());
         Edit("Export site to a file...", ExportSiteAsync);
         // Not an Edit item: on a new PC there are no accounts yet, and the import
         // brings the site's own accounts with it.
@@ -1346,9 +1344,37 @@ public sealed class FloorPlanPage : UserControl
 
     // ------------------------------------------------------------- test alarms
 
+    // Demo mode (the host's Demo menu): anyone can raise test events, no log on needed.
+    private bool _demoMode;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool DemoMode
+    {
+        get => _demoMode;
+        set { _demoMode = value; if (_slideKey != null && _slide.Width > 0) ShowSlideOut(_slideKey, animate: false); }
+    }
+
+    // Every device placed on a plan, by floor then name: what the test box and the
+    // demo pick from.
+    public IReadOnlyList<TestPoint> PlacedPoints() =>
+        _placed.Keys.Where(_devices.ContainsKey).Select(PointFor)
+            .OrderBy(p => p.Floor, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(p => p.Text, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    // The device whose details are open, if any.
+    public TestPoint? SelectedPoint() => _slideKey != null && _devices.ContainsKey(_slideKey) ? PointFor(_slideKey) : null;
+
+    private TestPoint PointFor(string key)
+    {
+        var d = _devices[key];
+        var floor = _placed.TryGetValue(key, out var p) ? _floors.FirstOrDefault(f => f.Id == p.FloorId)?.Name ?? "" : "";
+        return new TestPoint(d.Node + NodeOffsetFor(d), d.Loop, d.Address,
+            string.IsNullOrEmpty(d.Location) ? d.RefText : d.Location, floor, key);
+    }
+
     private void RaiseTest(int inputType)
     {
-        if (_slideKey == null || !_devices.TryGetValue(_slideKey, out var d) || !RequireEdit()) return;
+        // Test events are for demonstrating the desk, so only in demo mode.
+        if (!_demoMode || _slideKey == null || !_devices.TryGetValue(_slideKey, out var d)) return;
         TestEvent?.Invoke(new DraxEventRow
         {
             ReceivedLocal = DateTime.Now,
@@ -1387,7 +1413,7 @@ public sealed class FloorPlanPage : UserControl
         _canvas.AllowEdit = edit && _editButton.Checked;
         _sSymbol.Enabled = edit;
         _sRemove.Visible = edit;
-        _sTests.Visible = edit;
+        _sTests.Visible = _demoMode;
         _logOnButton.Text = _access.CurrentUser is { } u ? $"Log off {u.Name} ({u.Role})" : "Log on";
         _logOnButton.ToolTipText = _access.CurrentUser != null
             ? $"Logs off automatically after {_access.IdleLogOff.TotalMinutes:0} minutes without use"
@@ -1810,7 +1836,7 @@ public sealed class FloorPlanPage : UserControl
         int sameCode = _devices.Values.Count(x => x.SymbolCode == d.SymbolCode);
         _sSymbolNote.Text = $"Applies to all {sameCode:N0} devices with {d.Format} device code {d.DeviceId}.";
         _sRemove.Visible = _placed.ContainsKey(key) && _access.CanEdit;
-        _sTests.Visible = _access.CanEdit;
+        _sTests.Visible = _demoMode;
 
         _sEvents.Items.Clear();
         if (_recent.TryGetValue(key, out var events))

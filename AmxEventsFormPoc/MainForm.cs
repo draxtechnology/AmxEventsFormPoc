@@ -210,6 +210,17 @@ public partial class MainForm : Form
 
         ApplyFilter();
 
+        // Demo mode (Demo menu, or --demo) runs on made-up events and doesn't go
+        // looking for a broker.
+        BuildDemo();
+        if (!_demoMode) StartMqtt();
+    }
+
+    private bool _mqttStarted;
+    private void StartMqtt()
+    {
+        if (_mqttStarted) return;
+        _mqttStarted = true;
         _mqtt.Start();
     }
 
@@ -314,7 +325,6 @@ public partial class MainForm : Form
         _planPage.UndockRequested += TogglePlanWindow;
         _planPage.AlarmShown += () => { if (_planWindow == null) ShowPlanPage(); else _planWindow.Activate(); };
         _planPage.TestEvent += OnMqttEventReceived;
-        _planPage.TestResetRequested += ResetTestAlarms;
         _planPage.RestartRequested += () => { Program.RestartRequested = true; Close(); };
         Controls.Add(_planPage);
         Shown += async (_, _) =>
@@ -742,6 +752,7 @@ public partial class MainForm : Form
         try { if (_mqtt != null) Task.Run(() => _mqtt.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3)); }
         catch (Exception ex) { Program.LogError(ex, "closing MQTT"); }
         _eventTimer.Dispose();
+        _demoTimer.Dispose();
         _sounds?.Dispose();
         _planRepo?.Dispose();
         _repo?.Dispose();

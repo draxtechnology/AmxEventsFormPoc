@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +18,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // "--demo": demo mode for this run (made-up events, no broker), whatever the setting says.
+        DemoArg = args.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
         // Started by an import's restart: wait for the old copy to close completely,
         // so the database it had open can be swapped.
         if (args.Length == 2 && args[0] == "--after" && int.TryParse(args[1], out var oldPid))
@@ -48,6 +51,7 @@ internal static class Program
     }
 
     public static bool RestartRequested { get; set; }
+    public static bool DemoArg { get; private set; }
 
     private static void Run()
     {

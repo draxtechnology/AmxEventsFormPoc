@@ -378,10 +378,23 @@ The app restarts and opens on the imported site, with the site's own
 accounts.  Whatever was there before is kept in a `Before import ...` folder
 under `%LOCALAPPDATA%\AmxEventsFormPoc`, never deleted.
 
-## Test alarms, with no panel or service
+## Demo mode, with no panel, service or broker
 
-An Engineer can raise **Test fire** or **Test fault** from any device's
-details on the plan.  It goes through exactly the path a real event does, so
-the list, the alarm sound, the several-fires bar and the plan all respond,
-with no MQTT broker or service running.  Test alarms show panel "Test".
-**Plan > Reset test alarms** clears them all with a reset.
+For showing the desk on a laptop on its own: run the exe, log on, import an AMX
+backup (**Plan > Import AMX backup**), then switch on **Demo > Demo mode**
+(Engineer).  Nothing else needs installing, not even an MQTT broker: in demo
+mode the app doesn't connect to one.
+
+- **Demo mode** raises made-up events on the plan's devices every few
+  seconds: faults and disablements that come and go, the odd pre-alarm, and
+  now and then a fire, cleared by a reset.
+- **Fire at a random device** raises a fire on cue, somewhere on the plans.
+- **Test box...** raises any event (fire, pre-alarm, fault, disablement) on
+  any device.  The device's details on the plan also have Test fire and Test
+  fault.
+- **Clear all (reset)** clears every made-up event.
+
+All of these work only in demo mode, so a live desk can't raise a made-up
+event.  Made-up events show panel "Test", and the title bar says DEMO MODE.
+The setting sticks until switched off; `AmxEventsFormPoc.exe --demo` turns it
+on for one run.
