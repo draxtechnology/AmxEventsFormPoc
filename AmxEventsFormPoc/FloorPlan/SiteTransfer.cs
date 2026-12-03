@@ -39,7 +39,15 @@ public static class SiteTransfer
         public int Floors { get; set; }
         // Each file's full path on the exporting PC, and its name inside the .draxsite.
         public Dictionary<string, string> Files { get; set; } = new();
+        // Folders a setting names (the AMX symbol pictures), and where their files are inside.
+        public Dictionary<string, string> Folders { get; set; } = new();
     }
+
+    // Every folder a setting names that is still on this PC (the AMX symbols).
+    private static List<string> ReferencedFolders(FloorPlanRepository repo) =>
+        repo.GetAllSettings().Values
+            .Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p) && Directory.Exists(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     // Every file the database points at that is still on this PC.
     private static List<string> ReferencedFiles(FloorPlanRepository repo)
@@ -66,6 +74,7 @@ public static class SiteTransfer
             db = m.ToArray();
         }
         var files = ReferencedFiles(repo);
+        var folders = ReferencedFolders(repo);
         var manifest = new Manifest
         {
             ExportedFrom = Environment.MachineName,
@@ -85,6 +94,14 @@ public static class SiteTransfer
                     var entry = FilesPrefix + $"{++n:D4}-{Path.GetFileName(file)}";
                     zip.CreateEntryFromFile(file, entry, CompressionLevel.Optimal);
                     manifest.Files[file] = entry;
+                }
+                int f = 0;
+                foreach (var folder in folders)
+                {
+                    var prefix = $"folders/{++f:D4}/";
+                    foreach (var file in Directory.GetFiles(folder))
+                        zip.CreateEntryFromFile(file, prefix + Path.GetFileName(file), CompressionLevel.Optimal);
+                    manifest.Folders[folder] = prefix;
                 }
                 using var me = zip.CreateEntry(ManifestEntry).Open();
                 JsonSerializer.Serialize(me, manifest, new JsonSerializerOptions { WriteIndented = true });
@@ -150,6 +167,15 @@ public static class SiteTransfer
                 if (!File.Exists(unpacked)) continue;
                 var to = Path.Combine(filesFolder, Path.GetFileName(unpacked));
                 File.Move(unpacked, to, overwrite: true);
+                moves.Add((original, to));
+            }
+            int folderNo = 0;
+            foreach (var (original, prefix) in manifest.Folders)
+            {
+                var unpacked = Path.Combine(PendingFolder, prefix.TrimEnd('/').Replace('/', Path.DirectorySeparatorChar));
+                if (!Directory.Exists(unpacked)) continue;
+                var to = Path.Combine(filesFolder, $"{++folderNo:D2}-{Path.GetFileName(Path.TrimEndingDirectorySeparator(original))}");
+                Directory.Move(unpacked, to);
                 moves.Add((original, to));
             }
             using (var repo = new FloorPlanRepository(encryptionKey, db))

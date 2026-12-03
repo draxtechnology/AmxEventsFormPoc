@@ -132,6 +132,33 @@ public sealed class AmxBackup
         return target;
     }
 
+    // AMX's own symbol pictures (Symbols/S000nn.gif, .jpg or .bmp, as AMX draws them),
+    // copied out of the backup into `folder` for the symbol numbers given.  Returns
+    // how many were found.  A number with no picture is left out.
+    public static int ExtractSymbols(string backupPath, IEnumerable<int> numbers, string folder)
+    {
+        using var zip = ZipFile.OpenRead(backupPath);
+        var entries = zip.Entries
+            .Where(e => e.FullName.StartsWith("Symbols/", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(e => e.FullName.ToLowerInvariant())
+            .ToDictionary(g => g.Key, g => g.First());
+        Directory.CreateDirectory(folder);
+        int found = 0;
+        foreach (var number in numbers.Distinct())
+        {
+            foreach (var ext in SymbolExtensions)
+            {
+                if (!entries.TryGetValue($"symbols/s{number:00000}.{ext}", out var entry)) continue;
+                entry.ExtractToFile(System.IO.Path.Combine(folder, $"S{number:00000}.{ext}"), overwrite: true);
+                found++;
+                break;
+            }
+        }
+        return found;
+    }
+
+    public static readonly string[] SymbolExtensions = { "gif", "jpg", "bmp" };
+
     // The devices on the backup's pages as a panel configuration, so the device list,
     // event routing and symbols work as with an SKF or NCF.  AMX knows each device by
     // node, loop and address only; the label of a symbol showing that one device

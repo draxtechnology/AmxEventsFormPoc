@@ -1733,6 +1733,19 @@ public sealed class FloorPlanPage : UserControl
         catch (Exception ex) { SetStatus("Could not copy the pictures: " + ex.Message); return; }
         finally { UseWaitCursor = false; }
 
+        // AMX's own symbol pictures, so devices show as they do in AMX rather than as "?".
+        // Not being able to copy them doesn't stop the import: devices then show as "?".
+        var symbolsFolder = Path.Combine(folder, "Symbols");
+        int symbolCount = 0;
+        try
+        {
+            var numbers = backup.Pages.SelectMany(p => p.Symbols).Select(s => s.Number).ToList();
+            symbolCount = await Task.Run(() => AmxBackup.ExtractSymbols(path, numbers, symbolsFolder));
+            _repo.SetSetting(AmxSymbolsSetting, symbolsFolder);
+            ResetAmxImages();
+        }
+        catch (Exception ex) { Program.LogError(ex, "copying the AMX symbols"); }
+
         // A page's name: the label most used by the symbols that link to it ("Harrison
         // Building"), else its picture's file name ("EU-IC-Grd-Left").
         var named = backup.Pages.SelectMany(p => p.Symbols)
@@ -1783,7 +1796,7 @@ public sealed class FloorPlanPage : UserControl
         var first = floorFor.Values.Select(v => v.Floor).OrderByDescending(f => _placed.Values.Count(p => p.FloorId == f.Id)).First();
         await ShowFloorAsync(first);
         SetStatus($"Imported {Path.GetFileName(path)}: {added} floors added" + (reused > 0 ? $", {reused} updated" : "") +
-                  $", {placements.Count:N0} devices placed.  Symbols start unassigned: pick one per AMX symbol number in a device’s details.");
+                  $", {placements.Count:N0} devices placed, with AMX’s own symbols ({symbolCount} of them).");
     }
 
     // -------------------------------------------------------------- placement
@@ -1813,6 +1826,43 @@ public sealed class FloorPlanPage : UserControl
     private AmxSymbol SymbolFor(PanelDevice d) =>
         _symbolMap.TryGetValue(d.SymbolCode, out var s) ? s : AmxSymbols.Default(d);
 
+    // ------------------------------------------------------------ AMX symbols
+
+    // Where an AMX backup's symbol pictures were copied to (Plan > Import AMX backup).
+    public const string AmxSymbolsSetting = "AmxSymbols";
+    private string? _amxSymbolsFolder;
+    private readonly Dictionary<int, SKImage?> _amxImages = new();
+
+    private void ResetAmxImages()
+    {
+        foreach (var img in _amxImages.Values) img?.Dispose();
+        _amxImages.Clear();
+        _amxSymbolsFolder = null;
+    }
+
+    // A device from an AMX backup is drawn with AMX's own picture for its symbol,
+    // unless a symbol has been chosen for it here (choosing Unassigned goes back to
+    // AMX's).  Null for anything else, which is drawn with the plan's own symbols.
+    private SKImage? AmxImage(PanelDevice d)
+    {
+        if (d.Format != "AMX" || d.DeviceId <= 0) return null;
+        if (_symbolMap.TryGetValue(d.SymbolCode, out var chosen) && chosen != AmxSymbol.Unassigned) return null;
+        _amxSymbolsFolder ??= _repo.GetSetting(AmxSymbolsSetting) ?? "";
+        if (_amxSymbolsFolder.Length == 0) return null;
+        if (_amxImages.TryGetValue(d.DeviceId, out var cached)) return cached;
+        SKImage? image = null;
+        foreach (var ext in AmxBackup.SymbolExtensions)
+        {
+            var file = Path.Combine(_amxSymbolsFolder, $"S{d.DeviceId:00000}.{ext}");
+            if (!File.Exists(file)) continue;
+            try { using var data = SKData.Create(file); image = data == null ? null : SKImage.FromEncodedData(data); }
+            catch (Exception ex) { Program.LogError(ex, "reading AMX symbol " + file); }
+            break;
+        }
+        _amxImages[d.DeviceId] = image;
+        return image;
+    }
+
     private void RefreshCanvasItems()
     {
         if (_deferRefresh) { _refreshPending = true; return; }
@@ -1827,6 +1877,7 @@ public sealed class FloorPlanPage : UserControl
                 X = (float)(p.X - _plan.OriginX),
                 Y = (float)(p.Y - _plan.OriginY),
                 Symbol = SymbolFor(d),
+                Image = AmxImage(d),
                 State = _states.TryGetValue(p.Key, out var s) ? s : DeviceState.Normal,
             });
         }

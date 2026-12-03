@@ -378,6 +378,17 @@ The app restarts and opens on the imported site, with the site's own
 accounts.  Whatever was there before is kept in a `Before import ...` folder
 under `%LOCALAPPDATA%\AmxEventsFormPoc`, never deleted.
 
+## AMX's own symbols
+
+**Plan > Import AMX backup** also copies AMX's symbol pictures out of the backup
+(its `Symbols` folder, as in `C:\AMX1\Data\Symbols`), so devices show the
+symbols the site already knows from AMX rather than "?".  A device whose AMX
+symbol has no picture in the backup still shows "?".  Choosing a symbol in a
+device's details overrides AMX's for every device with that AMX symbol;
+choosing Unassigned goes back to AMX's.  The pictures travel with
+**Plan > Export site**.  A site imported before this needs importing again to
+pick them up.
+
 ## Demo mode, with no panel, service or broker
 
 Made to be simple for whoever is presenting.  Set up once: run the exe and

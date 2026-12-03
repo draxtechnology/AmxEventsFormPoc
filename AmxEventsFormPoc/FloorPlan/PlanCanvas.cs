@@ -15,6 +15,8 @@ public sealed class PlotItem
     public float X { get; set; }
     public float Y { get; set; }
     public AmxSymbol Symbol { get; set; }
+    // AMX's own picture for the device's symbol, drawn instead of Symbol (AMX imports).
+    public SKImage? Image { get; set; }
     public DeviceState State { get; set; }
 }
 
@@ -232,7 +234,14 @@ public sealed class PlanCanvas : Control
         {
             var s = PlanToScreen(item.X, item.Y);
             if (s.X < -40 || s.Y < -40 || s.X > Width + 40 || s.Y > Height + 40) continue;
-            AmxSymbols.Draw(canvas, item.Symbol, s.X, s.Y, r, item.State, _flash, item.Key == _selected);
+            if (item.Image != null)
+            {
+                // At its AMX size on the page, scaled with the plan, but never so small
+                // it's lost or so big it covers the floor when zoomed in on an alarm.
+                float size = Math.Clamp(Math.Max(item.Image.Width, item.Image.Height) * _scale, r * 1.6f, r * 4f);
+                AmxSymbols.DrawImage(canvas, item.Image, s.X, s.Y, size, item.State, _flash, item.Key == _selected);
+            }
+            else AmxSymbols.Draw(canvas, item.Symbol, s.X, s.Y, r, item.State, _flash, item.Key == _selected);
         }
 
         if (_drag == Drag.Area)
