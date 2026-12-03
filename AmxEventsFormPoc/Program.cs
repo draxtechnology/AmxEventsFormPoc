@@ -15,17 +15,42 @@ internal static class Program
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmxEventsFormPoc", "crash.log");
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        // Started by an import's restart: wait for the old copy to close completely,
+        // so the database it had open can be swapped.
+        if (args.Length == 2 && args[0] == "--after" && int.TryParse(args[1], out var oldPid))
+        {
+            try { using var old = Process.GetProcessById(oldPid); old.WaitForExit(15000); }
+            catch (ArgumentException) { }   // already gone
+        }
+
         // One copy per PC user: a second would sound a second siren, write every event
         // twice and push the first off the MQTT broker (both use the same client ID).
         // Starting it again brings the running one to the front instead.
-        using var single = new Mutex(true, @"Local\AmxEventsFormPoc", out bool first);
+        var single = new Mutex(true, @"Local\AmxEventsFormPoc", out bool first);
         if (!first)
         {
+            single.Dispose();
             BringRunningCopyToFront();
             return;
         }
+        try { Run(); }
+        finally { single.ReleaseMutex(); single.Dispose(); }
+
+        // Plan > Import site: the new copy starts once this one has let go of the
+        // database and the one-copy lock, and swaps the site in as it opens.
+        if (RestartRequested)
+        {
+            try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--after {Environment.ProcessId}") { UseShellExecute = true }); }
+            catch (Exception ex) { Log(ex, "restarting after an import"); }
+        }
+    }
+
+    public static bool RestartRequested { get; set; }
+
+    private static void Run()
+    {
 
         // A fault in one screen shouldn't take the whole desk down: errors on the UI
         // thread are logged and shown, and the app carries on.  Anything else is

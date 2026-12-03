@@ -19,6 +19,16 @@ public sealed class FloorPlanPage : UserControl
 {
     public event Action? UndockRequested;
     public event Action? AlarmShown; // the page zoomed to an alarm; the host may want to bring it to the front
+    // A test alarm raised from a device's details: the host feeds it in exactly as if
+    // it had come from the panel, so the list, sounds and plan all respond.  Lets the
+    // desk be shown, or an engineer check a plan, with no panel or service running.
+    public event Action<DraxEventRow>? TestEvent;
+    public event Action? TestResetRequested;
+    // A site has been unpacked for import; the host restarts the app to swap it in.
+    public event Action? RestartRequested;
+
+    // Test alarms carry this as their panel, so they are easy to tell apart and to clear.
+    public const string TestPanel = "Test";
 
     private static readonly SKColor Ink = new(70, 70, 70);
 
@@ -112,6 +122,10 @@ public sealed class FloorPlanPage : UserControl
     private readonly FlowLayoutPanel _sButtons = new() { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft };
     private readonly Button _sClose = new() { Text = "Close", Width = 80 };
     private readonly Button _sRemove = new() { Text = "Remove from plan", Width = 130 };
+    // Engineers only: raise a test alarm on this device (cleared by Plan > Reset test alarms).
+    private readonly FlowLayoutPanel _sTests = new() { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Visible = false };
+    private readonly Button _sTestFire = new() { Text = "Test fire", Width = 100 };
+    private readonly Button _sTestFault = new() { Text = "Test fault", Width = 100 };
 
     // Who's logged on, for the rest of the app: Engineer > Alarm sounds needs an Engineer too.
     public PlanAccess Access => _access;
@@ -472,6 +486,12 @@ public sealed class FloorPlanPage : UserControl
         plan.DropDownItems.Add(new ToolStripSeparator());
         _accountsItem = plan.DropDownItems.Add("Accounts...", null, (_, _) => ManageAccounts());
         _passwordItem = plan.DropDownItems.Add("Change my password...", null, (_, _) => ChangeOwnPassword());
+        plan.DropDownItems.Add(new ToolStripSeparator());
+        EditSync("Reset test alarms", () => TestResetRequested?.Invoke());
+        Edit("Export site to a file...", ExportSiteAsync);
+        // Not an Edit item: on a new PC there are no accounts yet, and the import
+        // brings the site's own accounts with it.
+        plan.DropDownItems.Add("Import site from a file...", null, async (_, _) => await ImportSiteAsync());
 
         var fit = new ToolStripButton("Fit") { ToolTipText = "Show the whole floor" };
         fit.Click += (_, _) => _canvas.AnimateFit();
@@ -1265,6 +1285,88 @@ public sealed class FloorPlanPage : UserControl
     // ----------------------------------------------------------------- access
 
     // True if an Engineer is logged on; otherwise says why in the status bar.
+    // ------------------------------------------------------------ site transfer
+
+    private async Task ExportSiteAsync()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Filter = SiteTransfer.FileFilter,
+            Title = "Export site",
+            FileName = $"{Environment.MachineName} {DateTime.Now:yyyy-MM-dd}{SiteTransfer.Extension}",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        SetStatus("Exporting the site...");
+        UseWaitCursor = true;
+        try
+        {
+            var m = await SiteTransfer.ExportAsync(_repo, dlg.FileName);
+            SetStatus($"Exported {m.Floors} floors and {m.Files.Count} files.  Plan > Import site on the other PC brings them across.");
+        }
+        catch (Exception ex)
+        {
+            Program.LogError(ex, "exporting the site");
+            SetStatus("Could not export the site: " + ex.Message);
+        }
+        finally { UseWaitCursor = false; }
+    }
+
+    private async Task ImportSiteAsync()
+    {
+        if (_access.HasAccounts && !_access.CanEdit) { SetStatus("Log on as an Engineer to import a site."); return; }
+        if (_changing) { SetStatus("Still finishing the last change to the plan..."); return; }
+        using var dlg = new OpenFileDialog { Filter = SiteTransfer.FileFilter, Title = "Import site" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        SiteTransfer.Manifest m;
+        try { m = SiteTransfer.ReadManifest(dlg.FileName); }
+        catch (Exception ex) { SetStatus("Could not read the site: " + ex.Message); return; }
+        if (MessageBox.Show(this,
+                $"{Path.GetFileName(dlg.FileName)} was exported from {m.ExportedFrom} on {m.ExportedAt:d MMMM yyyy HH:mm}: {m.Floors} floors and {m.Files.Count} drawings and other files.\n\n" +
+                "It replaces everything on this PC: floor plans, devices, accounts, alarm sounds and events.  What is here now is kept in a \"Before import\" folder.\n\n" +
+                "The app restarts to finish.",
+                "Import site", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+
+        _changing = true;
+        SetStatus("Unpacking the site...");
+        UseWaitCursor = true;
+        try
+        {
+            await SiteTransfer.BeginImportAsync(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            Program.LogError(ex, "unpacking a site");
+            SetStatus("Could not import the site: " + ex.Message);
+            return;
+        }
+        finally { UseWaitCursor = false; _changing = false; }
+        RestartRequested?.Invoke();
+    }
+
+    // ------------------------------------------------------------- test alarms
+
+    private void RaiseTest(int inputType)
+    {
+        if (_slideKey == null || !_devices.TryGetValue(_slideKey, out var d) || !RequireEdit()) return;
+        TestEvent?.Invoke(new DraxEventRow
+        {
+            ReceivedLocal = DateTime.Now,
+            Panel = TestPanel,
+            Type = "AlarmToAmx",   // as the service sends a device event
+            TypeId = 1,
+            On = true,
+            Node = d.Node + NodeOffsetFor(d),
+            Loop = d.Loop,
+            Input = d.Address,
+            InputType = inputType,
+            Text = string.IsNullOrEmpty(d.Location) ? d.RefText : d.Location,
+            Text2 = inputType == FaultInputType ? "Test fault" : "Test fire",
+        });
+    }
+
+    private const int FireInputType = 0, FaultInputType = 8;
+
     private bool RequireEdit()
     {
         if (_access.CanEdit) return true;
@@ -1285,6 +1387,7 @@ public sealed class FloorPlanPage : UserControl
         _canvas.AllowEdit = edit && _editButton.Checked;
         _sSymbol.Enabled = edit;
         _sRemove.Visible = edit;
+        _sTests.Visible = edit;
         _logOnButton.Text = _access.CurrentUser is { } u ? $"Log off {u.Name} ({u.Role})" : "Log on";
         _logOnButton.ToolTipText = _access.CurrentUser != null
             ? $"Logs off automatically after {_access.IdleLogOff.TotalMinutes:0} minutes without use"
@@ -1651,6 +1754,9 @@ public sealed class FloorPlanPage : UserControl
             HideSlideOut();
         };
         _sButtons.Controls.AddRange(new Control[] { _sClose, _sRemove });
+        _sTestFire.Click += (_, _) => RaiseTest(FireInputType);
+        _sTestFault.Click += (_, _) => RaiseTest(FaultInputType);
+        _sTests.Controls.AddRange(new Control[] { _sTestFault, _sTestFire });
 
         // Docked controls stack in reverse order of adding: last added sits on top.
         _slide.Controls.Add(_sEvents);
@@ -1661,6 +1767,7 @@ public sealed class FloorPlanPage : UserControl
         _slide.Controls.Add(_sDetails);
         _slide.Controls.Add(_sState);
         _slide.Controls.Add(_sTitle);
+        _slide.Controls.Add(_sTests);
         _slide.Controls.Add(_sButtons);
 
         _slideTimer.Tick += (_, _) =>
@@ -1703,6 +1810,7 @@ public sealed class FloorPlanPage : UserControl
         int sameCode = _devices.Values.Count(x => x.SymbolCode == d.SymbolCode);
         _sSymbolNote.Text = $"Applies to all {sameCode:N0} devices with {d.Format} device code {d.DeviceId}.";
         _sRemove.Visible = _placed.ContainsKey(key) && _access.CanEdit;
+        _sTests.Visible = _access.CanEdit;
 
         _sEvents.Items.Clear();
         if (_recent.TryGetValue(key, out var events))

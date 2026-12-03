@@ -305,14 +305,22 @@ public partial class MainForm : Form
         pnlStatus.Controls.Add(btPlan);
         pnlStatus.Controls.SetChildIndex(btPlan, pnlStatus.Controls.GetChildIndex(btHistory) + 1);
 
+        // A site brought from another PC (Plan > Import site) is swapped in before the
+        // database is opened.
+        var imported = FloorPlan.SiteTransfer.ApplyPending(EventsDbEncryptionKey);
         OpenDatabases();
         _planPage = new FloorPlanPage(_planRepo) { Visible = false };
         BuildAlarmSounds();
         _planPage.UndockRequested += TogglePlanWindow;
         _planPage.AlarmShown += () => { if (_planWindow == null) ShowPlanPage(); else _planWindow.Activate(); };
+        _planPage.TestEvent += OnMqttEventReceived;
+        _planPage.TestResetRequested += ResetTestAlarms;
+        _planPage.RestartRequested += () => { Program.RestartRequested = true; Close(); };
         Controls.Add(_planPage);
         Shown += async (_, _) =>
         {
+            if (imported != null)
+                MessageBox.Show(this, imported, "Import site", MessageBoxButtons.OK, MessageBoxIcon.Information);
             // A fault loading the plans mustn't leave the plan without the alarms that
             // are already active.
             try { await _planPage.InitialiseAsync(); }
@@ -545,6 +553,25 @@ public partial class MainForm : Form
         if (!_eventTimer.Enabled) _eventTimer.Start();
     }
 
+    // Plan > Reset test alarms: each test alarm still showing clears, as the panel's
+    // own offs would, then a reset, so the sounds stop and the plan zooms back out.
+    private void ResetTestAlarms()
+    {
+        var offs = _allEvents.Concat(_pendingEvents)
+            .Where(e => e.On && e.Panel == FloorPlanPage.TestPanel)
+            .Select(e => new DraxEventRow
+            {
+                ReceivedLocal = DateTime.Now, Panel = e.Panel, Type = e.Type, TypeId = e.TypeId, On = false,
+                Node = e.Node, Loop = e.Loop, Input = e.Input, InputType = e.InputType, Text = e.Text, Text2 = e.Text2,
+            }).ToList();
+        foreach (var off in offs) OnMqttEventReceived(off);
+        OnMqttEventReceived(new DraxEventRow
+        {
+            ReceivedLocal = DateTime.Now, Panel = FloorPlanPage.TestPanel, Type = "Reset", On = true,
+            InputType = DraxEventRow.NoInputType, Text = "Test reset",
+        });
+    }
+
     private readonly List<DraxEventRow> _pendingEvents = new();
     private readonly System.Windows.Forms.Timer _eventTimer = new() { Interval = 100 };
 
@@ -718,6 +745,9 @@ public partial class MainForm : Form
         _sounds?.Dispose();
         _planRepo?.Dispose();
         _repo?.Dispose();
+        // Pooled connections keep events.db open; let go of it so a restarting copy
+        // (after Plan > Import site) can swap it.
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         _boldGridFont?.Dispose();
     }
 

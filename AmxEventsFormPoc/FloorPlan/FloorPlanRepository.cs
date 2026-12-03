@@ -46,11 +46,15 @@ public sealed class FloorPlanRepository : IDisposable
 {
     private readonly SqliteConnection _connection;
 
+    // The events.db file (or ":memory:" when the disk couldn't be used).
+    public string DatabasePath { get; }
+
     public FloorPlanRepository(string? encryptionKey, string? databasePath = null)
     {
         var path = databasePath ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AmxEventsFormPoc", "events.db");
+        DatabasePath = path;
         var folder = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
         _connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ConnectionString);
@@ -320,6 +324,29 @@ public sealed class FloorPlanRepository : IDisposable
         cmd.CommandText = "INSERT INTO PlanSettings (Key, Value) VALUES ($k, $v) ON CONFLICT (Key) DO UPDATE SET Value=$v";
         cmd.Parameters.AddWithValue("$k", key);
         cmd.Parameters.AddWithValue("$v", value);
+        cmd.ExecuteNonQuery();
+    }
+
+    public Dictionary<string, string> GetAllSettings()
+    {
+        var all = new Dictionary<string, string>();
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT Key, Value FROM PlanSettings";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) all[r.GetString(0)] = r.IsDBNull(1) ? "" : r.GetString(1);
+        return all;
+    }
+
+    // A site brought from another PC: its files now live somewhere else, so every
+    // floor drawing and setting that named the old place is pointed at the new one.
+    public void RewritePath(string from, string to)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText =
+            "UPDATE PlanFloors SET DwgPath = $to WHERE DwgPath = $from COLLATE NOCASE; " +
+            "UPDATE PlanSettings SET Value = $to WHERE Value = $from COLLATE NOCASE;";
+        cmd.Parameters.AddWithValue("$from", from);
+        cmd.Parameters.AddWithValue("$to", to);
         cmd.ExecuteNonQuery();
     }
 

@@ -11,6 +11,20 @@
 <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
   </PropertyGroup>
 
+  <!-- Publishing (dotnet publish -c Release, or Publish in Visual Studio) makes ONE
+       AmxEventsFormPoc.exe with .NET built in: copy it to any 64-bit Windows PC and
+       run it, nothing to install.  Icons and appsettings.json travel inside it.
+       Ordinary builds are unchanged.  _IsPublishing is set by dotnet publish (.NET 8+). -->
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- AMX's own fire sound (S00014 "Fire Siren"), from Mike 2026-12-01: the default fire alarm sound. -->
     <EmbeddedResource Include="Sounds\AmxFire.wav" LogicalName="AmxFire.wav" />

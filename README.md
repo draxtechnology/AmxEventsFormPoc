@@ -353,9 +353,33 @@ dotnet run --project AmxEventsFormPoc
 ## Building a standalone .exe
 
 ```
-dotnet publish AmxEventsFormPoc -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+dotnet publish AmxEventsFormPoc -c Release
 ```
 
-`appsettings.json` will sit alongside the published `.exe` — ship both
-together, and edit that file (or copy DraxView's own) to point at a
-different broker without rebuilding.
+(or Publish in Visual Studio).  The csproj makes publishing produce ONE
+`AmxEventsFormPoc.exe` with .NET built in: copy it to any 64-bit Windows PC
+and double-click it, nothing to install.  The icons and a default
+`appsettings.json` travel inside it.  To point it at a different broker,
+put an `appsettings.json` next to the exe; that one wins.
+
+## Moving a site to another PC (e.g. for a demo)
+
+On the PC with the site, log on as an Engineer and use **Plan > Export site
+to a file...**.  That writes one `.draxsite` file (a zip): the database
+(floors, device positions, symbols, accounts, alarm sounds, events) and every
+file it points at (each floor's drawing or AMX picture, the panel
+configuration, any sound chosen from a file).
+
+On the other PC, run the exe and use **Plan > Import site from a file...**
+(open to anyone while the PC has no accounts yet; otherwise an Engineer).
+The app restarts and opens on the imported site, with the site's own
+accounts.  Whatever was there before is kept in a `Before import ...` folder
+under `%LOCALAPPDATA%\AmxEventsFormPoc`, never deleted.
+
+## Test alarms, with no panel or service
+
+An Engineer can raise **Test fire** or **Test fault** from any device's
+details on the plan.  It goes through exactly the path a real event does, so
+the list, the alarm sound, the several-fires bar and the plan all respond,
+with no MQTT broker or service running.  Test alarms show panel "Test".
+**Plan > Reset test alarms** clears them all with a reset.

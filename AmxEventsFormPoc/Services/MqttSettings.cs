@@ -15,7 +15,10 @@ public sealed class MqttSettings
 
     public static MqttSettings Load()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        // The published app is one exe with its own appsettings.json inside; one put
+        // next to the exe wins, so a site can point at its broker without a rebuild.
+        var beside = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) ?? "", "appsettings.json");
+        var path = File.Exists(beside) ? beside : Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         if (!File.Exists(path)) return new MqttSettings();
 
         try
