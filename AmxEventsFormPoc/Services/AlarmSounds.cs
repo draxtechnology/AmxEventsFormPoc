@@ -18,7 +18,7 @@ public enum AlarmSoundKind { Fire, PreAlarm, Fault, Disablement, Reset }
 // This is to get the operator's attention.  It is supplementary: the panel's own
 // sounders are the building's alarm.
 //
-// Each kind's sound is chosen by an Engineer (Engineer > Alarm sounds...): one of
+// Each kind's sound is chosen by an Engineer (Tools > Alarm sounds...): one of
 // the built-in sounds, any WAV file on the PC, or none.  Choices are kept in the
 // floor plan settings (events.db), keys "Sound.<Kind>" and "Sound.Enabled".
 public sealed class AlarmSounds : IDisposable
@@ -105,11 +105,17 @@ public sealed class AlarmSounds : IDisposable
     private static bool IsReset(DraxEventRow row) =>
         row.On && (row.Type + " " + row.Text + " " + row.Text2 + " " + row.Text3).Contains("RESET", StringComparison.OrdinalIgnoreCase);
 
+    // Events that show but make no sound: demo mode's background events, so a demo
+    // isn't a string of beeps (MainForm.Demo.cs).
+    public Func<DraxEventRow, bool>? Quiet { get; set; }
+    private bool IsQuiet(DraxEventRow row) => Quiet?.Invoke(row) == true;
+
     // A new event has arrived.  `active` is every event still current (on and not
     // accepted), this one included.
     public void OnEvent(DraxEventRow row, IEnumerable<DraxEventRow> active)
     {
         if (!Enabled) return;
+        if (IsQuiet(row)) { Refresh(active); return; }
         var kind = KindFor(row);
         if (kind is { } k && row.On && Loops(k))
         {
@@ -130,7 +136,7 @@ public sealed class AlarmSounds : IDisposable
         AlarmSoundKind? wanted = null;
         if (Enabled && !_silenced)
         {
-            var kinds = active.Where(r => r.On).Select(KindFor).Where(k => k is { } x && Loops(x)).Select(k => k!.Value).ToList();
+            var kinds = active.Where(r => r.On && !IsQuiet(r)).Select(KindFor).Where(k => k is { } x && Loops(x)).Select(k => k!.Value).ToList();
             if (kinds.Count > 0) wanted = kinds.Min();   // Fire sorts before PreAlarm
             if (wanted is { } w && !HasSound(GetChoice(w))) wanted = null;  // no sound chosen
         }

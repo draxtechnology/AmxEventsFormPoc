@@ -380,20 +380,22 @@ under `%LOCALAPPDATA%\AmxEventsFormPoc`, never deleted.
 
 ## Demo mode, with no panel, service or broker
 
-For showing the desk on a laptop on its own: run the exe, log on, import an AMX
-backup (**Plan > Import AMX backup**), then switch on **Demo > Demo mode**
-(Engineer).  Nothing else needs installing, not even an MQTT broker: in demo
-mode the app doesn't connect to one.
+Made to be simple for whoever is presenting.  Set up once: run the exe and
+import an AMX backup (**Plan > Import AMX backup**).  Then, to present:
 
-- **Demo mode** raises made-up events on the plan's devices every few
-  seconds: faults and disablements that come and go, the odd pre-alarm, and
-  now and then a fire, cleared by a reset.
-- **Fire at a random device** raises a fire on cue, somewhere on the plans.
-- **Test box...** raises any event (fire, pre-alarm, fault, disablement) on
-  any device.  The device's details on the plan also have Test fire and Test
-  fault.
-- **Clear all (reset)** clears every made-up event.
+1. Tick **File > Demo mode**.  No log on is needed, and nothing else needs
+   installing, not even an MQTT broker: in demo mode the app doesn't connect
+   to one.
+2. Quiet made-up faults, disablements and the odd pre-alarm come and go on the
+   plan every 10 to 25 seconds.  They show but make no sound.
+3. **Fire on another floor**, on the toolbar, raises a fire on cue on a
+   different floor, so the plan switches floor to it and the fire sound plays.
+4. **Silence** (on the toolbar while it sounds) stops the sound.
+5. **Reset** clears everything, and the plan goes back to the floor it was on.
+6. **Stop demo** ends demo mode (or untick File > Demo mode).
 
-All of these work only in demo mode, so a live desk can't raise a made-up
-event.  Made-up events show panel "Test", and the title bar says DEMO MODE.
-The setting sticks until it is switched off on the same menu.
+The toolbar buttons and **File > Demo options** (the same Fire, plus a **Test
+box...** for any event on any device, and **Clear all**) only appear while
+demo mode is on.  Made-up events land on devices inside their floor's drawing,
+show panel "Test", and the title bar says DEMO MODE.  The menu bar is laid out
+like a standard Windows application: File, View, Tools, Help.

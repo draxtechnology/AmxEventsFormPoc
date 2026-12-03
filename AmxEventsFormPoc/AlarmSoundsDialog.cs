@@ -8,7 +8,7 @@ using AmxEventsFormPoc.Services;
 
 namespace AmxEventsFormPoc;
 
-// Engineer > Alarm sounds...: one row per kind of event, each with a sound (built-in,
+// Tools > Alarm sounds...: one row per kind of event, each with a sound (built-in,
 // a WAV file on this PC, or none) and a Test button.  Saved on OK.
 public sealed class AlarmSoundsDialog : Form
 {

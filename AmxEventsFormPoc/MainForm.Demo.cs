@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using AmxEventsFormPoc.FloorPlan;
 using AmxEventsFormPoc.Models;
@@ -8,25 +9,42 @@ using AmxEventsFormPoc.Models;
 namespace AmxEventsFormPoc;
 
 // Demo mode: the desk on its own, for showing it with no panel, service or broker.
-//   Demo > Demo mode                  made-up events on the plan's devices every few
-//                                     seconds: faults and disablements that come and
-//                                     go, the odd pre-alarm, now and then a fire,
-//                                     cleared by a reset.
-//   Demo > Fire at a random device    a fire on cue, somewhere on the plans.
-//   Demo > Test box...                any event on any device.
-//   Demo > Clear all ...              clears every made-up event with a reset.
-// All of it works only in demo mode, so a live desk can't raise a made-up event.
-// Every made-up event shows panel "Test", and the title bar says DEMO MODE.
-// Switching demo mode on needs an Engineer; it's a setting that sticks until it is
+// On the File menu, open to anyone (no log on):
+//   Demo mode                  a tick, on or off: quiet made-up events on the plan's
+//                              devices every 10 to 25 seconds, faults and
+//                              disablements that come and go and the odd pre-alarm.
+//                              They show but don't sound.  Fires are on cue only.
+// While it's on, the toolbar also has Fire on another floor, Reset and Stop demo,
+// next to Silence.
+//   Demo options >             shown only while demo mode is on:
+//     Fire on another floor    a fire on cue, on a device inside its plan and on a
+//                              different floor, so the view switches to it.
+//     Test box...              any event on any device.
+//     Clear all (reset)        clears every made-up event with a reset.  Every made-up event shows panel "Test",
+// and the title bar says DEMO MODE.  Demo mode is a setting that sticks until it is
 // switched off, and travels with Plan > Export site.
 public partial class MainForm
 {
     private const string DemoSetting = "DemoMode";
     private bool _demoMode;
     private string _baseTitle = "";
-    private readonly ToolStripMenuItem _demoMenu = new("Demo");
-    private readonly ToolStripMenuItem _demoModeItem = new("Demo mode: made-up events");
-    private readonly List<ToolStripItem> _demoOnlyItems = new();
+    // File > Demo mode: a tick, on or off.  File > Demo options appears while it's on.
+    private readonly ToolStripMenuItem _demoModeItem = new("&Demo mode");
+    private readonly ToolStripMenuItem _demoOptions = new("Demo &options");
+
+    // On the toolbar while demo mode is on: the three things a demo needs, big and
+    // obvious, next to Silence.
+    private FlowLayoutPanel? _demoStrip;
+    private readonly Button btDemoFire = DemoButton("Fire on another floor", System.Drawing.Color.Firebrick);
+    private readonly Button btDemoReset = DemoButton("Reset", System.Drawing.Color.FromArgb(60, 60, 60));
+    private readonly Button btDemoStop = DemoButton("Stop demo", System.Drawing.Color.FromArgb(0, 102, 153));
+
+    private static Button DemoButton(string text, System.Drawing.Color back) => new()
+    {
+        Text = text, AutoSize = true, Visible = false, BackColor = back, ForeColor = System.Drawing.Color.White,
+        FlatStyle = FlatStyle.Flat, Font = new System.Drawing.Font("Segoe UI", 9f, System.Drawing.FontStyle.Bold),
+        Margin = new Padding(12, 2, 0, 2),
+    };
     private TestBoxForm? _testBox;
     private readonly System.Windows.Forms.Timer _demoTimer = new();
     private readonly Random _rng = new();
@@ -37,22 +55,32 @@ public partial class MainForm
     private void BuildDemo()
     {
         _baseTitle = Text;
-        _demoMenu.DropDownItems.Add(_demoModeItem);
-        _demoMenu.DropDownItems.Add(new ToolStripSeparator());
-        _demoOnlyItems.Add(_demoMenu.DropDownItems.Add("Fire at a random device", null, (_, _) => RandomFire()));
-        _demoOnlyItems.Add(_demoMenu.DropDownItems.Add("Test box...", null, (_, _) => ShowTestBox()));
-        _demoOnlyItems.Add(_demoMenu.DropDownItems.Add("Clear all (reset)", null, (_, _) => ClearDemoEvents()));
-        _demoModeItem.Click += (_, _) =>
-        {
-            if (!_demoMode && !_planPage.Access.CanEdit)
-            {
-                MessageBox.Show(this, "Log on as an Engineer to switch demo mode on: Plan page, Log on.", "Demo mode",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            SetDemoMode(!_demoMode, save: true);
-        };
-        menuStrip1.Items.Insert(menuStrip1.Items.IndexOf(helpToolStripMenuItem), _demoMenu);
+        // File: Log off | Demo mode, Demo options > | Exit.
+        _demoOptions.DropDownItems.Add("&Fire on another floor", null, async (_, _) => await RandomFireAsync());
+        _demoOptions.DropDownItems.Add("&Test box...", null, (_, _) => ShowTestBox());
+        _demoOptions.DropDownItems.Add("&Clear all (reset)", null, (_, _) => ClearDemoEvents());
+        var file = mainMenuToolStripMenuItem.DropDownItems;
+        int at = file.IndexOf(_exitSeparator);
+        file.Insert(at, new ToolStripSeparator());
+        file.Insert(at + 1, _demoModeItem);
+        file.Insert(at + 2, _demoOptions);
+        _demoModeItem.Click += (_, _) => SetDemoMode(!_demoMode, save: true);
+
+        // After Silence and the filter box: Fire, Reset, Stop demo, in that order.
+        // Their own strip, so they keep this order: Fire, Reset, Stop demo.
+        var strip = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), Padding = new Padding(0) };
+        foreach (var b in new[] { btDemoFire, btDemoReset, btDemoStop }) { b.FlatAppearance.BorderSize = 0; b.Visible = true; strip.Controls.Add(b); }
+        _demoStrip = strip;
+        _demoStrip.Visible = false;
+        pnlToolbar.Controls.Add(strip);
+        btDemoFire.Click += async (_, _) => await RandomFireAsync();
+        btDemoReset.Click += (_, _) => ClearDemoEvents();
+        btDemoStop.Click += (_, _) => SetDemoMode(false, save: true);
+
+        // The background events show but don't sound; fires (on cue) and the test
+        // box's events sound as normal.
+        _sounds.Quiet = r => _demoMode && r.Panel == FloorPlanPage.TestPanel && r.Text2.StartsWith("Demo ", StringComparison.Ordinal)
+                             && r.InputType != DemoFire.InputType;
         _demoTimer.Tick += (_, _) => DemoTick();
 
         bool saved = false;
@@ -65,7 +93,8 @@ public partial class MainForm
         _demoMode = on;
         _demoModeItem.Checked = on;
         _planPage.DemoMode = on;
-        foreach (var item in _demoOnlyItems) item.Enabled = on;
+        _demoOptions.Visible = on;
+        if (_demoStrip != null) _demoStrip.Visible = on;
         Text = on ? _baseTitle + "  -  DEMO MODE (made-up events, no panel connected)" : _baseTitle;
         if (save)
         {
@@ -73,7 +102,7 @@ public partial class MainForm
         }
         if (on)
         {
-            _demoTimer.Interval = 3000;   // the first event soon after switching on
+            _demoTimer.Interval = 4000;   // the first event soon after switching on
             _demoTimer.Start();
         }
         else
@@ -102,19 +131,20 @@ public partial class MainForm
         ResetTestAlarms();
     }
 
-    // Demo > Fire at a random device: a fire somewhere on the plans, now.  It stays
-    // until Clear all (a reset), as a real fire does.
-    private void RandomFire()
+    // File > Demo options > Fire on another floor: a fire, now, on a device inside its
+    // plan and on a different floor from the one showing, so the view switches floor
+    // to it.  It stays until Clear all (a reset), as a real fire does.
+    private async Task RandomFireAsync()
     {
         if (!_demoMode) return;
-        var points = _planPage.PlacedPoints();
-        if (points.Count == 0)
+        var p = await _planPage.PickDemoFirePointAsync(_rng);
+        if (p == null)
         {
             MessageBox.Show(this, "There are no devices on a plan yet.  Import an AMX backup (Plan > Import AMX backup), or place some devices.",
-                "Fire at a random device", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "Fire on another floor", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        var p = points[_rng.Next(points.Count)];
+        if (!_demoMode) return;
         var fire = DemoRow(p, DemoFire, DateTime.Now);
         _demoActive[p.Key + "|" + DemoFire.InputType] = (fire, DateTime.MaxValue);
         _lastDemoFire = DateTime.Now;
@@ -141,10 +171,17 @@ public partial class MainForm
     private static readonly DemoKind DemoPreAlarm = new("Pre-alarm", 2, "AlarmToAmx", 1, 15, 30);
     private static readonly DemoKind DemoFire = new("Fire", 0, "AlarmToAmx", 1, 45, 75);
 
-    // One step of the demo: anything due to clear clears, then maybe something new.
+    // One step of the demo: anything due to clear clears, then maybe something new,
+    // on a device inside its plan.
     private void DemoTick()
     {
-        _demoTimer.Interval = _rng.Next(6000, 15000);
+        try { DemoStep(); }
+        catch (Exception ex) { Program.LogError(ex, "demo step"); }
+    }
+
+    private void DemoStep()
+    {
+        _demoTimer.Interval = _rng.Next(10000, 25000);
         var now = DateTime.Now;
 
         foreach (var (key, (row, clearAt)) in _demoActive.Where(a => a.Value.ClearAt <= now).ToList())
@@ -159,20 +196,15 @@ public partial class MainForm
             OnMqttEventReceived(Copy(row, on: false));
         }
 
-        if (_demoActive.Count >= 6) return;
-        var points = _planPage.PlacedPoints();
-        if (points.Count == 0) return;
-        var free = points.Where(p => !_demoActive.Keys.Any(k => k.StartsWith(p.Key + "|"))).ToList();
-        if (free.Count == 0) return;
+        if (_demoActive.Count >= 5) return;
 
-        // Mostly faults and disablements, sometimes a pre-alarm, and a fire at most
-        // every two minutes and only when none is showing.
+        // The background is quiet: faults and disablements, sometimes a pre-alarm, and
+        // no fires.  A fire is the presenter's, on cue (Fire on another floor).
         int roll = _rng.Next(100);
-        bool fireShowing = _demoActive.Values.Any(a => a.Row.InputType == DemoFire.InputType);
-        var kind = roll < 45 ? DemoFault : roll < 70 ? DemoDisable : roll < 88 ? DemoPreAlarm : DemoFire;
-        if (kind == DemoFire && (fireShowing || now - _lastDemoFire < TimeSpan.FromMinutes(2))) kind = DemoFault;
-        if (kind == DemoFire) _lastDemoFire = now;
-
+        var kind = roll < 50 ? DemoFault : roll < 80 ? DemoDisable : DemoPreAlarm;
+        var free = _planPage.PlacedPointsInsidePlans()
+            .Where(x => !_demoActive.Keys.Any(k => k.StartsWith(x.Key + "|"))).ToList();
+        if (free.Count == 0) return;
         var p = free[_rng.Next(free.Count)];
         var demo = DemoRow(p, kind, now);
         _demoActive[p.Key + "|" + kind.InputType] = (demo, now.AddSeconds(_rng.Next(kind.MinSeconds, kind.MaxSeconds + 1)));

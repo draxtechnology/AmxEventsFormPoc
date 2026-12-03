@@ -212,6 +212,7 @@ public partial class MainForm : Form
 
         // Demo mode (Demo menu) runs on made-up events and doesn't go
         // looking for a broker.
+        BuildMenus();
         BuildDemo();
         if (!_demoMode) StartMqtt();
     }
@@ -340,7 +341,7 @@ public partial class MainForm : Form
     }
 
     // The Silence button (on the toolbar, shown only while a sound repeats) and
-    // Engineer > Alarm sounds..., which needs an Engineer logged on (Plan page).
+    // Tools > Alarm sounds..., which needs an Engineer logged on (Plan page).
     private void BuildAlarmSounds()
     {
         _sounds = new AlarmSounds(_planRepo);
@@ -350,7 +351,7 @@ public partial class MainForm : Form
         pnlToolbar.Controls.Add(btSilence);
         pnlToolbar.Controls.SetChildIndex(btSilence, 0);   // first on the toolbar, where it's seen
 
-        engineerToolStripMenuItem.DropDownItems.Add("Alarm sounds...", null, (_, _) =>
+        engineerToolStripMenuItem.DropDownItems.Insert(0, new ToolStripMenuItem("&Alarm sounds...", null, (_, _) =>
         {
             if (!_planPage.Access.CanEdit)
             {
@@ -361,7 +362,7 @@ public partial class MainForm : Form
             using var dlg = new AlarmSoundsDialog(_sounds);
             dlg.ShowDialog(this);
             _sounds.Refresh(_allEvents);
-        });
+        }));
     }
 
     // Icons from the app's own folder, not the working folder (a Startup-folder or

@@ -121,12 +121,12 @@ public sealed class FloorPlanPage : UserControl
     private readonly FlowLayoutPanel _sButtons = new() { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft };
     private readonly Button _sClose = new() { Text = "Close", Width = 80 };
     private readonly Button _sRemove = new() { Text = "Remove from plan", Width = 130 };
-    // Demo mode only: raise a test alarm on this device (cleared by Demo > Clear all).
+    // Demo mode only: raise a test alarm on this device (cleared by File > Demo options > Clear all).
     private readonly FlowLayoutPanel _sTests = new() { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Visible = false };
     private readonly Button _sTestFire = new() { Text = "Test fire", Width = 100 };
     private readonly Button _sTestFault = new() { Text = "Test fault", Width = 100 };
 
-    // Who's logged on, for the rest of the app: Engineer > Alarm sounds needs an Engineer too.
+    // Who's logged on, for the rest of the app: Tools > Alarm sounds needs an Engineer too.
     public PlanAccess Access => _access;
 
     public FloorPlanPage(FloorPlanRepository repo)
@@ -387,11 +387,27 @@ public sealed class FloorPlanPage : UserControl
         _states.Values.Any(s => s is DeviceState.Alarm or DeviceState.PreAlarm);
 
     // After a reset, back out to the whole floor and close the device's details.
+    // The floor that was showing when an alarm moved the view to another one.
+    private PlanFloor? _floorBeforeAlarm;
+
+    // After a reset: back to the floor that was showing before the alarms took the
+    // view away, if they did, and the whole floor in view.
     private void ZoomOutAfterReset()
     {
+        var back = _floorBeforeAlarm;
+        _floorBeforeAlarm = null;
         if (!_followButton.Checked || _plan == null) return;
-        _canvas.AnimateFit();
         if (_slideKey != null) HideSlideOut();
+        if (back != null && back.Id != _floor?.Id && _floors.FirstOrDefault(f => f.Id == back.Id) is { } floor)
+            _ = BackToFloorAsync(floor);
+        else
+            _canvas.AnimateFit();
+    }
+
+    private async Task BackToFloorAsync(PlanFloor floor)
+    {
+        try { if (await ShowFloorAsync(floor)) _canvas.AnimateFit(); }
+        catch (Exception ex) { Program.LogError(ex, "returning to the floor after a reset"); }
     }
 
     // Fire, then pre-alarm, fault and disabled.
@@ -435,6 +451,8 @@ public sealed class FloorPlanPage : UserControl
         {
             var floor = _floors.FirstOrDefault(f => f.Id == placed.FloorId);
             if (floor == null) return;
+            // Where the view was before the alarms took it away: a reset goes back there.
+            _floorBeforeAlarm ??= _floor;
             // A newer floor load (or a missing drawing) means this floor isn't the one
             // showing: zooming now would point at the device's spot on the wrong floor.
             if (!await ShowFloorAsync(floor)) return;
@@ -975,6 +993,7 @@ public sealed class FloorPlanPage : UserControl
         int ticket = ++_showTicket;
         var plan = await LoadPlanAsync(floor.DwgPath, floor.Page, IsPdf(floor.DwgPath) ? floor.Rotation : 0);
         if (plan == null || ticket != _showTicket) return false;
+        _boundsByFloor[floor.Id] = WorldExtents(plan);
 
         var sw = Stopwatch.StartNew();
         SKRect? crop = floor.HasCrop
@@ -1359,6 +1378,68 @@ public sealed class FloorPlanPage : UserControl
         _placed.Keys.Where(_devices.ContainsKey).Select(PointFor)
             .OrderBy(p => p.Floor, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(p => p.Text, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    // Each floor's drawing area in plan coordinates, learnt as floors are shown or
+    // looked at for the demo: a device placed outside it isn't on the plan.
+    private readonly Dictionary<long, SKRect> _boundsByFloor = new();
+
+    // Devices inside their floor's drawing, for floors whose size is known so far.
+    // The demo's faults and disablements come from these.
+    public IReadOnlyList<TestPoint> PlacedPointsInsidePlans() =>
+        _placed.Where(kv => _devices.ContainsKey(kv.Key) && KnownBounds(kv.Value.FloorId) is { } b && Inside(b, kv.Value))
+               .Select(kv => PointFor(kv.Key)).ToList();
+
+    // A device for a demo fire: inside its floor's drawing, and on a different floor
+    // from the one showing when there is one, so following the alarm switches floor.
+    public async Task<TestPoint?> PickDemoFirePointAsync(Random rng)
+    {
+        var floors = _placed.Where(kv => _devices.ContainsKey(kv.Key)).GroupBy(kv => kv.Value.FloorId)
+            .OrderBy(g => g.Key == _floor?.Id ? 1 : 0).ThenBy(_ => rng.Next()).ToList();
+        foreach (var g in floors)
+        {
+            if (await FloorBoundsAsync(g.Key) is not { } b) continue;
+            var inside = g.Where(kv => Inside(b, kv.Value)).ToList();
+            if (inside.Count > 0) return PointFor(inside[rng.Next(inside.Count)].Key);
+        }
+        return null;
+    }
+
+    // Inside the drawing, less a 3% margin so nothing lands on its very edge.
+    private static bool Inside(SKRect b, PlacedDevice d)
+    {
+        float mx = b.Width * 0.03f, my = b.Height * 0.03f;
+        return d.X >= b.Left + mx && d.X <= b.Right - mx && d.Y >= b.Top + my && d.Y <= b.Bottom - my;
+    }
+
+    private SKRect? KnownBounds(long floorId)
+    {
+        var f = _floors.FirstOrDefault(x => x.Id == floorId);
+        if (f == null) return null;
+        if (f.HasCrop)
+        {
+            double l = f.CropLeft!.Value, r = f.CropRight!.Value, b = f.CropBottom!.Value, t = f.CropTop!.Value;
+            return new SKRect((float)Math.Min(l, r), (float)Math.Min(b, t), (float)Math.Max(l, r), (float)Math.Max(b, t));
+        }
+        return _boundsByFloor.TryGetValue(floorId, out var known) ? known : null;
+    }
+
+    private async Task<SKRect?> FloorBoundsAsync(long floorId)
+    {
+        if (KnownBounds(floorId) is { } known) return known;
+        var f = _floors.FirstOrDefault(x => x.Id == floorId);
+        if (f == null) return null;
+        try
+        {
+            var plan = await LoadPlanAsync(f.DwgPath, f.Page, IsPdf(f.DwgPath) ? f.Rotation : 0);
+            if (plan == null) return null;
+            return _boundsByFloor[floorId] = WorldExtents(plan);
+        }
+        catch (Exception ex) { Program.LogError(ex, "demo: reading a floor's size"); return null; }
+    }
+
+    private static SKRect WorldExtents(IPlanSource plan) => new(
+        (float)(plan.Extents.Left + plan.OriginX), (float)(plan.Extents.Top + plan.OriginY),
+        (float)(plan.Extents.Right + plan.OriginX), (float)(plan.Extents.Bottom + plan.OriginY));
 
     // The device whose details are open, if any.
     public TestPoint? SelectedPoint() => _slideKey != null && _devices.ContainsKey(_slideKey) ? PointFor(_slideKey) : null;
