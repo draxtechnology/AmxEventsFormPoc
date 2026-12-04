@@ -1788,14 +1788,16 @@ public sealed class FloorPlanPage : UserControl
             {
                 reused++;
                 floor.DwgPath = file;
-                // An earlier import named floors "Name (page 62)"; now "62 - Name", as AMX lists them.
-                var old = System.Text.RegularExpressions.Regex.Match(floor.Name, @"^(.*) \(page (\d+)\)$");
-                if (old.Success) floor.Name = $"{old.Groups[2].Value} - {old.Groups[1].Value}";
+                // Earlier imports named floors "Name (page 61)" or "61 - Name" by entry
+                // number; now by the number AMX lists the page under, "62 - Name".
+                var old = System.Text.RegularExpressions.Regex.Match(floor.Name, @"^(?:\d+ - )?(.*?)(?: \(page \d+\))?$");
+                if (old.Success && (floor.Name.Contains(" (page ") || System.Text.RegularExpressions.Regex.IsMatch(floor.Name, @"^\d+ - ")))
+                    floor.Name = $"{page.ListNumber} - {old.Groups[1].Value}";
                 _repo.SaveFloor(floor);
             }
             else
             {
-                var name = $"{page.Number} - " + (named.TryGetValue(page.Number, out var n) ? n : Path.GetFileNameWithoutExtension(page.Background));
+                var name = $"{page.ListNumber} - " + (named.TryGetValue(page.Number, out var n) ? n : Path.GetFileNameWithoutExtension(page.Background));
                 floor = new PlanFloor { Name = UniqueFloorName(name), DwgPath = file, FileHash = hash };
                 _repo.SaveFloor(floor);
                 known.Add(floor);

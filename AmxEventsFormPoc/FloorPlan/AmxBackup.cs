@@ -35,7 +35,14 @@ public sealed class AmxBackup
         public float CentreY => (Top + Height / 2f) / TwipsPerPixel;
     }
 
-    public sealed record Page(int Number, string Title, string Background, IReadOnlyList<Symbol> Symbols);
+    // Number is the page's entry in Graphics.idx (1-based), which links, buttons and
+    // .gob files use.  ListNumber is the number AMX shows it under: its place in the
+    // page order list at the start of Graphics.idx (Exeter: the welcome page, entry
+    // 166, is page 1; hbac Intro, entry 1, is page 2).
+    public sealed record Page(int Number, string Title, string Background, IReadOnlyList<Symbol> Symbols)
+    {
+        public int ListNumber { get; init; }
+    }
 
     // A button on a page, from Graphics/<page>.gob (an INI file, one [n] section per
     // button): caption, position and size in twips (TOP, LEF, HEI, WID), colours as VB
@@ -134,6 +141,16 @@ public sealed class AmxBackup
             if (n > 0) nodes[n] = (Text(nodesDat, o + 4, 32), Text(nodesDat, o + 36, 12));
         }
 
+        // AMX's page order: u16 entry numbers from the start of the file, up to the
+        // first 0.  A page's place in it is the number AMX shows it under.
+        var listNumber = new Dictionary<int, int>();
+        for (int k = 0; 2 * k + 1 < Math.Min(idx.Length, 64000); k++)
+        {
+            int entry = BitConverter.ToUInt16(idx, 2 * k);
+            if (entry == 0) break;
+            listNumber.TryAdd(entry, k + 1);
+        }
+
         var pages = new List<Page>();
         for (int j = 0, o = 64000; o + 148 <= idx.Length; j++, o += 148)
         {
@@ -141,7 +158,10 @@ public sealed class AmxBackup
             string background = Text(idx, o + 48, 36);
             uint ptr = BitConverter.ToUInt32(idx, o + 84);
             if (background.Length == 0) continue;
-            pages.Add(new Page(j + 1, title, background, ReadSymbols(map, sym, ptr)));
+            pages.Add(new Page(j + 1, title, background, ReadSymbols(map, sym, ptr))
+            {
+                ListNumber = listNumber.TryGetValue(j + 1, out var n) ? n : j + 1,
+            });
         }
         return new AmxBackup(path, pages, nodes);
     }

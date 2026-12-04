@@ -397,7 +397,8 @@ out at (the largest standard one at which the symbols still fit inside their
 pictures; Exeter is 125%) and places devices with it.
 
 Pages and buttons: every page in the backup with a picture becomes a floor,
-named and listed as AMX does ("62 - Exeter-Uni-Physics-HV", in page order).
+named and listed as AMX does ("63 - Exeter-Uni-Physics-HV", numbered by
+AMX's own page order from the start of Graphics.idx, so the welcome page is 1).
 Each page's buttons (Graphics\<page>.gob: caption, position, colours, font)
 and link symbols (Home, buildings, areas) are drawn where AMX has them, and
 clicking one switches to the page it links to.  Control buttons ("Enable
