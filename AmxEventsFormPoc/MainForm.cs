@@ -228,6 +228,7 @@ public partial class MainForm : Form
         // looking for a broker.
         BuildMenus();
         BuildDemo();
+        BuildControls();
         if (!_demoMode) StartMqtt();
     }
 

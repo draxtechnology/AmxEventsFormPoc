@@ -24,6 +24,8 @@ public sealed class PlotLink
     public bool Bold { get; init; }
     public SKImage? Image { get; init; }       // a link symbol's picture
     public long Target { get; init; }          // floor id, 0 for none
+    // An AMX control button's actions (code, node, loop, address); null for links.
+    public IReadOnlyList<int[]>? Control { get; init; }
 }
 
 public sealed class PlotItem
@@ -55,6 +57,7 @@ public sealed class PlanCanvas : Control
 
     public event Action<string>? DeviceClicked;
     public event Action<long>? LinkClicked;
+    public event Action<PlotLink>? ControlClicked;
 
     private List<PlotLink> _links = new();
     public void SetLinks(IEnumerable<PlotLink> links) { _links = links.ToList(); Invalidate(); }
@@ -355,7 +358,7 @@ public sealed class PlanCanvas : Control
     }
 
     private PlotLink? HitLink(Point p) =>
-        _links.LastOrDefault(l => l.Target > 0 && LinkOnScreen(l).Contains(p.X, p.Y));
+        _links.LastOrDefault(l => (l.Target > 0 || l.Control is { Count: > 0 }) && LinkOnScreen(l).Contains(p.X, p.Y));
 
     private void RenderPlanCache()
     {
@@ -518,7 +521,11 @@ public sealed class PlanCanvas : Control
         if (!_moved)
         {
             if (_dragKey != null) DeviceClicked?.Invoke(_dragKey);
-            else if (e.Button == MouseButtons.Left && HitLink(e.Location) is { } link) LinkClicked?.Invoke(link.Target);
+            else if (e.Button == MouseButtons.Left && HitLink(e.Location) is { } link)
+            {
+                if (link.Control is { Count: > 0 }) ControlClicked?.Invoke(link);
+                else LinkClicked?.Invoke(link.Target);
+            }
             else if (e.Button == MouseButtons.Left) BackgroundClicked?.Invoke();
         }
         else if (drag == Drag.Device && _dragKey != null)

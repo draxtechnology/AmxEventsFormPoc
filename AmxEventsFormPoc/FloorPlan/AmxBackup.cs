@@ -53,6 +53,38 @@ public sealed class AmxBackup
     public sealed record Button(string Caption, int Top, int Left, int Height, int Width, int Fore, int Back,
                                 int Appearance, string FontName, float FontSize, bool Bold, int Kind, int Target);
 
+    // A control button's actions, from Controls/Controls.vld at the button's TAG
+    // target: u16 length, u32 action count, u32 timestamp, 8 bytes, then 44 bytes per
+    // action: u32, u32, u32 code, u32 node, u32 loop, u32 address, ...  Codes: 108
+    // disable device, 109 enable device, 110 disable zone, 111 enable zone (the same
+    // codes the service handles from AMX).  Layout worked out from Exeter's backup:
+    // "Disable Test" is 108 on N1 L1 D1 (node 1 is "Mike Test") and N2 L1 D1, and an
+    // "Enable Test" is 109 on the same two, the exact reverse.  To be confirmed by
+    // Mike or James.
+    public sealed record ControlAction(int Code, int Node, int Loop, int Address);
+
+    public static List<ControlAction> ReadControl(byte[] controls, int offset)
+    {
+        var actions = new List<ControlAction>();
+        if (offset < 64 || offset + 18 > controls.Length) return actions;
+        uint count = BitConverter.ToUInt32(controls, offset + 2);
+        if (count is 0 or > 40) return actions;
+        for (int i = 0; i < count; i++)
+        {
+            int o = offset + 18 + 44 * i;
+            if (o + 24 > controls.Length) break;
+            actions.Add(new ControlAction((int)BitConverter.ToUInt32(controls, o + 8), (int)BitConverter.ToUInt32(controls, o + 12),
+                                          (int)BitConverter.ToUInt32(controls, o + 16), (int)BitConverter.ToUInt32(controls, o + 20)));
+        }
+        return actions;
+    }
+
+    public static byte[]? ReadControlsFile(string backupPath)
+    {
+        using var zip = ZipFile.OpenRead(backupPath);
+        return ReadEntry(zip, "Controls/Controls.vld");
+    }
+
     public static Dictionary<int, List<Button>> ReadButtons(string backupPath)
     {
         var all = new Dictionary<int, List<Button>>();

@@ -150,6 +150,7 @@ public sealed class FloorPlanPage : UserControl
         _canvas.DeviceMoved += OnDeviceMoved;
         _canvas.DeviceClicked += key => ShowSlideOut(key);
         _canvas.BackgroundClicked += () => HideSlideOut();
+        _canvas.ControlClicked += link => { if (link.Control != null) ControlRequested?.Invoke(link.Caption, link.Control); };
         _canvas.LinkClicked += async target =>
         {
             if (_floors.FirstOrDefault(f => f.Id == target) is { } floor) { HideSlideOut(); await ShowFloorAsync(floor); }
@@ -1832,6 +1833,7 @@ public sealed class FloorPlanPage : UserControl
         try
         {
             var buttons = await Task.Run(() => AmxBackup.ReadButtons(path));
+            var controls = await Task.Run(() => AmxBackup.ReadControlsFile(path));
             var placedSpots = new HashSet<AmxBackup.Symbol>(spot.Values.Select(v => v.Symbol), ReferenceEqualityComparer.Instance);
             var links = new Dictionary<string, List<LinkDef>>();
             foreach (var (page, (floor, height)) in floorFor)
@@ -1843,7 +1845,12 @@ public sealed class FloorPlanPage : UserControl
                     float x = b.Left / (float)AmxBackup.TwipsPerPixel * scale, y = b.Top / (float)AmxBackup.TwipsPerPixel * scale;
                     float w = b.Width / (float)AmxBackup.TwipsPerPixel * scale, h = b.Height / (float)AmxBackup.TwipsPerPixel * scale;
                     list.Add(new LinkDef(x, height - y - h, w, h, b.Caption, b.Fore, b.Back, b.Appearance, b.FontName,
-                        b.FontSize * 96f / 72f * scale, b.Bold, 0, b.Kind == 1 ? FloorOf(b.Target) : 0));
+                        b.FontSize * 96f / 72f * scale, b.Bold, 0, b.Kind == 1 ? FloorOf(b.Target) : 0)
+                    {
+                        Control = b.Kind == 2 && controls != null
+                            ? AmxBackup.ReadControl(controls, b.Target).Select(a => new[] { a.Code, a.Node, a.Loop, a.Address }).ToList()
+                            : null,
+                    });
                 }
                 foreach (var sym in backup.Pages.First(p => p.Number == page).Symbols)
                 {
@@ -1902,7 +1909,24 @@ public sealed class FloorPlanPage : UserControl
 
     // AMX's buttons and link symbols per floor (floor id -> list), from an AMX import.
     public sealed record LinkDef(float X, float Y, float Width, float Height, string Caption, int Fore, int Back, int Style,
-                                 string FontName, float FontSize, bool Bold, int Symbol, long Target);
+                                 string FontName, float FontSize, bool Bold, int Symbol, long Target)
+    {
+        // A control button's actions: code, node, loop, address (AmxBackup.ReadControl).
+        public List<int[]>? Control { get; init; }
+    }
+
+    // An AMX control button was clicked: its caption and actions.  The host decides
+    // what happens (MainForm.Controls.cs).
+    public event Action<string, IReadOnlyList<int[]>>? ControlRequested;
+
+    // A device's name for a control's confirm box: its location, else its AMX point.
+    public string Describe(int node, int loop, int address) =>
+        _byAmxPoint.TryGetValue((node, loop, address), out var d) && d.Location.Length > 0
+            ? $"N{node} L{loop} D{address} ({d.Location})" : $"N{node} L{loop} D{address}";
+
+    // The name of an AMX node (Nodes.dat), for zone controls.
+    public string NodeName(int node) =>
+        _devices.Values.FirstOrDefault(d => d.Node + NodeOffsetFor(d) == node && d.NodeName.Length > 0)?.NodeName ?? "";
     public const string AmxLinksSetting = "AmxLinks";
     private const string AmxLinksFile = "links.json";
     private Dictionary<string, List<LinkDef>>? _amxLinks;
@@ -1930,6 +1954,7 @@ public sealed class FloorPlanPage : UserControl
                 FontName = l.FontName, FontSize = l.FontSize, Bold = l.Bold,
                 Image = l.Symbol > 0 ? SymbolPicture(l.Symbol) : null,
                 Target = _floors.Any(f => f.Id == l.Target) ? l.Target : 0,
+                Control = l.Control,
             };
     }
 

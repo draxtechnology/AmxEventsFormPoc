@@ -401,8 +401,15 @@ named and listed as AMX does ("63 - Exeter-Uni-Physics-HV", numbered by
 AMX's own page order from the start of Graphics.idx, so the welcome page is 1).
 Each page's buttons (Graphics\<page>.gob: caption, position, colours, font)
 and link symbols (Home, buildings, areas) are drawn where AMX has them, and
-clicking one switches to the page it links to.  Control buttons ("Enable
-Test") show but don't act yet.
+clicking one switches to the page it links to.
+
+Control buttons ("Disable Test", "Enable Test") are AMX controls: their
+actions come from Controls\Controls.vld (disable or enable a device or zone).
+Clicking one says exactly what it does, device by device.  In demo mode it is
+acted out on the plan, with nothing sent anywhere.  Live, sending controls to
+the panels isn't switched on yet: the service applies a node to every panel it
+runs, so which service owns which node (and AMX's action layout) are to be
+confirmed first.
 
 The device list on the plan page shows only for Administrators; everyone else
 gets the plan at full width.
