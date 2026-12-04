@@ -35,7 +35,10 @@ public sealed class ImagePlan : IPlanSource
     {
         var sw = Stopwatch.StartNew();
         var plan = new ImagePlan(path);
-        using var data = SKData.Create(path) ?? throw new IOException("Could not open " + path);
+        // Read into memory rather than mapping the file: a mapped file stays locked for
+        // as long as the picture is held, and an AMX import writing the same picture
+        // again (after Plan > Remove all floors) then fails.
+        using var data = SKData.CreateCopy(File.ReadAllBytes(path)) ?? throw new IOException("Could not open " + path);
         using var codec = SKCodec.Create(data) ?? throw new InvalidDataException("Not a picture Skia can read: " + System.IO.Path.GetFileName(path));
         var size = codec.Info;
         // A very large picture is decoded smaller (a 20,000 px scan would need well over

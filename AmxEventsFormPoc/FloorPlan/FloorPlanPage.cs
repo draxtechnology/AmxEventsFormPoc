@@ -2034,7 +2034,8 @@ public sealed class FloorPlanPage : UserControl
         var path = Path.Combine(_amxSymbolsFolder, Path.GetFileName(file));
         try
         {
-            if (File.Exists(path)) { using var data = SKData.Create(path); image = data == null ? null : SKImage.FromEncodedData(data); }
+            // Read into memory, not mapped, so the file isn't held open (ImagePlan.Load).
+            if (File.Exists(path)) { using var data = SKData.CreateCopy(File.ReadAllBytes(path)); image = data == null ? null : SKImage.FromEncodedData(data); }
         }
         catch (Exception ex) { Program.LogError(ex, "reading AMX symbol " + path); }
         _amxImages[file] = image;
