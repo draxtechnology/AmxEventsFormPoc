@@ -396,6 +396,13 @@ further out than at 100%.  The import works out the scaling the pages were laid
 out at (the largest standard one at which the symbols still fit inside their
 pictures; Exeter is 125%) and places devices with it.
 
+Pages and buttons: every page in the backup with a picture becomes a floor,
+named and listed as AMX does ("62 - Exeter-Uni-Physics-HV", in page order).
+Each page's buttons (Graphics\<page>.gob: caption, position, colours, font)
+and link symbols (Home, buildings, areas) are drawn where AMX has them, and
+clicking one switches to the page it links to.  Control buttons ("Enable
+Test") show but don't act yet.
+
 The device list on the plan page shows only for Administrators; everyone else
 gets the plan at full width.
 

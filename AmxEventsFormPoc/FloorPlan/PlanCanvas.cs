@@ -9,6 +9,23 @@ using SkiaSharp;
 namespace AmxEventsFormPoc.FloorPlan;
 
 // A device as the canvas sees it: where it is (plan coordinates), how it looks.
+// An AMX page's button or link symbol, drawn as part of the page and scaled with
+// it.  Rect is in plan units (y up: Top is the low edge).  Clicking one with a
+// Target switches to that floor.
+public sealed class PlotLink
+{
+    public SKRect Rect { get; init; }
+    public string Caption { get; init; } = "";
+    public SKColor Fore { get; init; } = SKColors.Black;
+    public SKColor Back { get; init; } = SKColors.LightGray;
+    public int Style { get; init; }            // AMX APP: 0 caption only, 1/3 filled, 2 standard button
+    public string FontName { get; init; } = "Arial";
+    public float FontSize { get; init; }       // plan units
+    public bool Bold { get; init; }
+    public SKImage? Image { get; init; }       // a link symbol's picture
+    public long Target { get; init; }          // floor id, 0 for none
+}
+
 public sealed class PlotItem
 {
     public string Key { get; init; } = "";
@@ -37,6 +54,10 @@ public sealed class PlanCanvas : Control
     public const string DragFormat = "DraxPlanDevice";
 
     public event Action<string>? DeviceClicked;
+    public event Action<long>? LinkClicked;
+
+    private List<PlotLink> _links = new();
+    public void SetLinks(IEnumerable<PlotLink> links) { _links = links.ToList(); Invalidate(); }
     public event Action? BackgroundClicked;
     public event Action<string, float, float>? DeviceMoved;
     public event Action<string, float, float>? DeviceDropped;
@@ -233,6 +254,8 @@ public sealed class PlanCanvas : Control
             canvas.Restore();
         }
 
+        foreach (var link in _links) DrawLink(canvas, link);
+
         float r = SymbolRadius;
         foreach (var item in _items)
         {
@@ -246,9 +269,9 @@ public sealed class PlanCanvas : Control
                 : item.Image;
             if (picture != null)
             {
-                // At its AMX size on the page, scaled with the plan, but never so small
-                // it's lost or so big it covers the floor when zoomed in on an alarm.
-                float size = Math.Clamp(Math.Max(picture.Width, picture.Height) * _scale, r * 1.6f, r * 4f);
+                // At its AMX size on the page, scaled with the plan as AMX's pictures are,
+                // but never so small it's lost when zoomed right out.
+                float size = Math.Max(Math.Max(picture.Width, picture.Height) * _scale, r * 1.6f);
                 AmxSymbols.DrawImage(canvas, picture, s.X, s.Y, size, item.State, _flash, item.Key == _selected,
                                      ring: item.StateImage == null);
             }
@@ -274,6 +297,65 @@ public sealed class PlanCanvas : Control
             canvas.DrawText(StatusText, 8, Height - 8, SKTextAlign.Left, f, p);
         }
     }
+
+    private SKRect LinkOnScreen(PlotLink link)
+    {
+        var a = PlanToScreen(link.Rect.Left, link.Rect.Bottom);   // top left on screen
+        var b = PlanToScreen(link.Rect.Right, link.Rect.Top);
+        return new SKRect(a.X, a.Y, b.X, b.Y);
+    }
+
+    // As AMX draws it: a picture, or a caption on a filled box or standard button, or
+    // the caption alone over the page.  Text wraps to the box and is centred.
+    private void DrawLink(SKCanvas canvas, PlotLink link)
+    {
+        var r = LinkOnScreen(link);
+        if (r.Right < 0 || r.Bottom < 0 || r.Left > Width || r.Top > Height || r.Width < 2) return;
+        if (link.Image != null)
+        {
+            canvas.DrawImage(link.Image, r, new SKSamplingOptions(SKFilterMode.Linear));
+            return;
+        }
+        if (link.Style != 0)
+        {
+            using var fill = new SKPaint { Color = link.Back, IsAntialias = true };
+            canvas.DrawRect(r, fill);
+            if (link.Style == 2)
+            {
+                using var light = new SKPaint { Color = SKColors.White, StrokeWidth = 1, IsAntialias = false };
+                using var dark = new SKPaint { Color = new SKColor(100, 100, 100), StrokeWidth = 1, IsAntialias = false };
+                canvas.DrawLine(r.Left, r.Top, r.Right, r.Top, light); canvas.DrawLine(r.Left, r.Top, r.Left, r.Bottom, light);
+                canvas.DrawLine(r.Left, r.Bottom, r.Right, r.Bottom, dark); canvas.DrawLine(r.Right, r.Top, r.Right, r.Bottom, dark);
+            }
+        }
+        float size = link.FontSize * _scale;
+        if (size < 5 || string.IsNullOrWhiteSpace(link.Caption)) return;
+        using var font = new SKFont { Typeface = SKTypeface.FromFamilyName(link.FontName, link.Bold ? SKFontStyle.Bold : SKFontStyle.Normal), Size = size };
+        using var ink = new SKPaint { Color = link.Fore, IsAntialias = true };
+        var lines = Wrap(link.Caption, font, Math.Max(10, r.Width - 4));
+        float lineH = size * 1.15f, y = r.MidY - lineH * lines.Count / 2f + size * 0.85f;
+        canvas.Save();
+        canvas.ClipRect(r);
+        foreach (var l in lines) { canvas.DrawText(l, r.MidX, y, SKTextAlign.Center, font, ink); y += lineH; }
+        canvas.Restore();
+    }
+
+    private static List<string> Wrap(string text, SKFont font, float width)
+    {
+        var lines = new List<string>();
+        var line = "";
+        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var test = line.Length == 0 ? word : line + " " + word;
+            if (line.Length > 0 && font.MeasureText(test) > width) { lines.Add(line); line = word; }
+            else line = test;
+        }
+        if (line.Length > 0) lines.Add(line);
+        return lines;
+    }
+
+    private PlotLink? HitLink(Point p) =>
+        _links.LastOrDefault(l => l.Target > 0 && LinkOnScreen(l).Contains(p.X, p.Y));
 
     private void RenderPlanCache()
     {
@@ -382,7 +464,7 @@ public sealed class PlanCanvas : Control
         base.OnMouseMove(e);
         if (_drag == Drag.None)
         {
-            Cursor = _areaMode ? Cursors.Cross : HitDevice(e.Location) != null ? Cursors.Hand : Cursors.Default;
+            Cursor = _areaMode ? Cursors.Cross : HitDevice(e.Location) != null || HitLink(e.Location) != null ? Cursors.Hand : Cursors.Default;
             return;
         }
         if (Math.Abs(e.X - _down.X) + Math.Abs(e.Y - _down.Y) > 4) _moved = true;
@@ -436,6 +518,7 @@ public sealed class PlanCanvas : Control
         if (!_moved)
         {
             if (_dragKey != null) DeviceClicked?.Invoke(_dragKey);
+            else if (e.Button == MouseButtons.Left && HitLink(e.Location) is { } link) LinkClicked?.Invoke(link.Target);
             else if (e.Button == MouseButtons.Left) BackgroundClicked?.Invoke();
         }
         else if (drag == Drag.Device && _dragKey != null)

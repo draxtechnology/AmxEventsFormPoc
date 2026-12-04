@@ -150,6 +150,10 @@ public sealed class FloorPlanPage : UserControl
         _canvas.DeviceMoved += OnDeviceMoved;
         _canvas.DeviceClicked += key => ShowSlideOut(key);
         _canvas.BackgroundClicked += () => HideSlideOut();
+        _canvas.LinkClicked += async target =>
+        {
+            if (_floors.FirstOrDefault(f => f.Id == target) is { } floor) { HideSlideOut(); await ShowFloorAsync(floor); }
+        };
         _canvas.AreaDefined += OnAreaDefined;
 
         // The page starts hidden at a token size, so the list width is set the first
@@ -1290,11 +1294,19 @@ public sealed class FloorPlanPage : UserControl
 
     private void RefreshFloorBox()
     {
-        _floors = _repo.GetFloors();
+        // Numbered floors ("62 - Physics HV", from an AMX import) in page order, as AMX
+        // lists them; the rest after, in the order they were added.
+        _floors = _repo.GetFloors().OrderBy(f => PageNumber(f.Name)).ThenBy(f => f.Id).ToList();
         _floorBox.Items.Clear();
         foreach (var f in _floors) _floorBox.Items.Add(f);
         var current = _floors.FirstOrDefault(f => f.Id == _floor?.Id);
         if (current != null) { _floor = current; _floorBox.SelectedItem = current; }
+    }
+
+    private static int PageNumber(string name)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(name, @"^(\d+) - ");
+        return m.Success && int.TryParse(m.Groups[1].Value, out var n) ? n : int.MaxValue;
     }
 
     private void SetStatus(string text) => _status.Text = text;
@@ -1709,13 +1721,15 @@ public sealed class FloorPlanPage : UserControl
                 if (!spot.TryGetValue(d, out var cur) || detail[page.Number] > detail[cur.Page.Number])
                     spot[d] = (page, s);
             }
-        var pages = spot.Values.Select(v => v.Page).Distinct().OrderBy(p => p.Number).ToList();
-        if (pages.Count == 0) { SetStatus($"{Path.GetFileName(path)} has no devices on its graphics pages."); return; }
+        if (spot.Count == 0) { SetStatus($"{Path.GetFileName(path)} has no devices on its graphics pages."); return; }
+        // Every page with a picture becomes a floor, so AMX's buttons and links between
+        // pages (overviews, Next, Area A...) all have somewhere to go.
+        var pages = backup.Pages.Where(p => !string.IsNullOrWhiteSpace(p.Background)).OrderBy(p => p.Number).ToList();
 
         int deviceCount = backup.Pages.SelectMany(p => p.Symbols).SelectMany(s => s.Devices).Distinct().Count();
         if (confirm && MessageBox.Show(this,
-                $"{Path.GetFileName(path)}: {backup.Pages.Count} graphics pages, {pages.Count} of them with devices on.\n\n" +
-                $"Those {pages.Count} pages become floors (their pictures copied out of the backup), and {spot.Count:N0} devices are placed where AMX shows them.\n\n" +
+                $"{Path.GetFileName(path)}: {pages.Count} graphics pages become floors, numbered as in AMX, with their buttons and links.\n\n" +
+                $"{spot.Count:N0} devices are placed where AMX shows them.\n\n" +
                 $"The device list switches to the backup’s {deviceCount:N0} devices.  Floors already set up are kept.",
                 "Import AMX backup", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) { SetStatus(""); return; }
 
@@ -1729,10 +1743,16 @@ public sealed class FloorPlanPage : UserControl
         {
             extracted = await Task.Run(() => pages.Select(p =>
             {
-                var file = AmxBackup.ExtractBackground(path, p.Background, folder);
-                using var codec = SKCodec.Create(file) ?? throw new InvalidDataException("Unreadable picture " + p.Background);
-                return (p, file, FileHash(file), codec.Info.Width, codec.Info.Height);
-            }).ToList());
+                // A page whose picture is missing or unreadable is left out, not the import.
+                try
+                {
+                    var file = AmxBackup.ExtractBackground(path, p.Background, folder);
+                    using var codec = SKCodec.Create(file);
+                    return codec == null ? default : (p, file, FileHash(file), codec.Info.Width, codec.Info.Height);
+                }
+                catch (FileNotFoundException) { return default; }
+            }).Where(x => x.p != null).ToList());
+            if (extracted.Count == 0) throw new InvalidDataException("The backup has no page pictures.");
         }
         catch (Exception ex) { SetStatus("Could not copy the pictures: " + ex.Message); return; }
         finally { UseWaitCursor = false; }
@@ -1764,10 +1784,18 @@ public sealed class FloorPlanPage : UserControl
         foreach (var (page, file, hash, _, height) in extracted)
         {
             var floor = known.FirstOrDefault(f => f.FileHash.Equals(hash, StringComparison.OrdinalIgnoreCase));
-            if (floor != null) { reused++; floor.DwgPath = file; _repo.SaveFloor(floor); }
+            if (floor != null)
+            {
+                reused++;
+                floor.DwgPath = file;
+                // An earlier import named floors "Name (page 62)"; now "62 - Name", as AMX lists them.
+                var old = System.Text.RegularExpressions.Regex.Match(floor.Name, @"^(.*) \(page (\d+)\)$");
+                if (old.Success) floor.Name = $"{old.Groups[2].Value} - {old.Groups[1].Value}";
+                _repo.SaveFloor(floor);
+            }
             else
             {
-                var name = named.TryGetValue(page.Number, out var n) ? $"{n} (page {page.Number})" : Path.GetFileNameWithoutExtension(page.Background);
+                var name = $"{page.Number} - " + (named.TryGetValue(page.Number, out var n) ? n : Path.GetFileNameWithoutExtension(page.Background));
                 floor = new PlanFloor { Name = UniqueFloorName(name), DwgPath = file, FileHash = hash };
                 _repo.SaveFloor(floor);
                 known.Add(floor);
@@ -1797,12 +1825,48 @@ public sealed class FloorPlanPage : UserControl
         await Task.Yield();
         _placed = _repo.GetPlacedDevices().ToDictionary(p => p.Key);
 
+        // AMX's buttons and link symbols, per floor, so the pages work as they do in AMX.
+        int linkCount = 0;
+        try
+        {
+            var buttons = await Task.Run(() => AmxBackup.ReadButtons(path));
+            var placedSpots = new HashSet<AmxBackup.Symbol>(spot.Values.Select(v => v.Symbol), ReferenceEqualityComparer.Instance);
+            var links = new Dictionary<string, List<LinkDef>>();
+            foreach (var (page, (floor, height)) in floorFor)
+            {
+                long FloorOf(int target) => floorFor.TryGetValue(target, out var t) ? t.Floor.Id : 0;
+                var list = new List<LinkDef>();
+                foreach (var b in buttons.GetValueOrDefault(page) ?? new())
+                {
+                    float x = b.Left / (float)AmxBackup.TwipsPerPixel * scale, y = b.Top / (float)AmxBackup.TwipsPerPixel * scale;
+                    float w = b.Width / (float)AmxBackup.TwipsPerPixel * scale, h = b.Height / (float)AmxBackup.TwipsPerPixel * scale;
+                    list.Add(new LinkDef(x, height - y - h, w, h, b.Caption, b.Fore, b.Back, b.Appearance, b.FontName,
+                        b.FontSize * 96f / 72f * scale, b.Bold, 0, b.Kind == 1 ? FloorOf(b.Target) : 0));
+                }
+                foreach (var sym in backup.Pages.First(p => p.Number == page).Symbols)
+                {
+                    // A symbol that links to another page and isn't where one of its
+                    // devices is placed: AMX's Home, building and area links.
+                    if (sym.LinkPage <= 0 || placedSpots.Contains(sym)) continue;
+                    float x = sym.Left / (float)AmxBackup.TwipsPerPixel * scale, y = sym.Top / (float)AmxBackup.TwipsPerPixel * scale;
+                    float w = sym.Width / (float)AmxBackup.TwipsPerPixel * scale, h = sym.Height / (float)AmxBackup.TwipsPerPixel * scale;
+                    list.Add(new LinkDef(x, height - y - h, w, h, "", 0, 0, 0, "Arial", 0, false, sym.Number, FloorOf(sym.LinkPage)));
+                }
+                if (list.Count > 0) { links[floor.Id.ToString()] = list; linkCount += list.Count; }
+            }
+            var linksFile = Path.Combine(folder, AmxLinksFile);
+            File.WriteAllText(linksFile, System.Text.Json.JsonSerializer.Serialize(links));
+            _repo.SetSetting(AmxLinksSetting, linksFile);
+            _amxLinks = null;
+        }
+        catch (Exception ex) { Program.LogError(ex, "reading the AMX buttons"); }
+
         RefreshFloorBox();
         FilterList();
         var first = floorFor.Values.Select(v => v.Floor).OrderByDescending(f => _placed.Values.Count(p => p.FloorId == f.Id)).First();
         await ShowFloorAsync(first);
         SetStatus($"Imported {Path.GetFileName(path)}: {added} floors added" + (reused > 0 ? $", {reused} updated" : "") +
-                  $", {placements.Count:N0} devices placed as laid out at {scale:P0} screen scaling, with AMX’s own symbols ({symbolCount} of them).");
+                  $", {placements.Count:N0} devices placed as laid out at {scale:P0} screen scaling, with AMX’s own symbols ({symbolCount} of them) and {linkCount} buttons and links.");
     }
 
     // -------------------------------------------------------------- placement
@@ -1833,6 +1897,51 @@ public sealed class FloorPlanPage : UserControl
         _symbolMap.TryGetValue(d.SymbolCode, out var s) ? s : AmxSymbols.Default(d);
 
     // ------------------------------------------------------------ AMX symbols
+
+    // AMX's buttons and link symbols per floor (floor id -> list), from an AMX import.
+    public sealed record LinkDef(float X, float Y, float Width, float Height, string Caption, int Fore, int Back, int Style,
+                                 string FontName, float FontSize, bool Bold, int Symbol, long Target);
+    public const string AmxLinksSetting = "AmxLinks";
+    private const string AmxLinksFile = "links.json";
+    private Dictionary<string, List<LinkDef>>? _amxLinks;
+
+    private IEnumerable<PlotLink> LinksFor(long floorId)
+    {
+        if (_amxLinks == null)
+        {
+            _amxLinks = new();
+            try
+            {
+                var file = _repo.GetSetting(AmxLinksSetting);
+                if (!string.IsNullOrEmpty(file) && File.Exists(file))
+                    _amxLinks = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, List<LinkDef>>>(File.ReadAllText(file)) ?? new();
+            }
+            catch (Exception ex) { Program.LogError(ex, "reading the AMX buttons"); }
+        }
+        if (!_amxLinks.TryGetValue(floorId.ToString(), out var list)) yield break;
+        foreach (var l in list)
+            yield return new PlotLink
+            {
+                Rect = new SKRect(l.X, l.Y, l.X + l.Width, l.Y + l.Height),
+                Caption = l.Caption,
+                Fore = VbColour(l.Fore), Back = VbColour(l.Back), Style = l.Style,
+                FontName = l.FontName, FontSize = l.FontSize, Bold = l.Bold,
+                Image = l.Symbol > 0 ? SymbolPicture(l.Symbol) : null,
+                Target = _floors.Any(f => f.Id == l.Target) ? l.Target : 0,
+            };
+    }
+
+    // VB colour numbers are red + green*256 + blue*65536.
+    private static SKColor VbColour(int c) => new((byte)(c & 0xFF), (byte)((c >> 8) & 0xFF), (byte)((c >> 16) & 0xFF));
+
+    // An AMX symbol's normal picture, by symbol id.
+    private SKImage? SymbolPicture(int id)
+    {
+        _amxSymbolsFolder ??= _repo.GetSetting(AmxSymbolsSetting) ?? "";
+        if (_amxSymbolsFolder.Length == 0) return null;
+        if (_amxSymbolMap == null) AmxImages(new PanelDevice { Format = "AMX", DeviceId = id }, DeviceState.Normal);
+        return _amxSymbolMap != null && _amxSymbolMap.TryGetValue(id.ToString(), out var pictures) ? Picture(pictures.GetValueOrDefault("Normal")) : null;
+    }
 
     // Where an AMX backup's symbol pictures were copied to (Plan > Import AMX backup).
     public const string AmxSymbolsSetting = "AmxSymbols";
@@ -1908,7 +2017,7 @@ public sealed class FloorPlanPage : UserControl
     private void RefreshCanvasItems()
     {
         if (_deferRefresh) { _refreshPending = true; return; }
-        if (_floor == null || _plan == null) { _canvas.SetItems(Array.Empty<PlotItem>()); return; }
+        if (_floor == null || _plan == null) { _canvas.SetLinks(Array.Empty<PlotLink>()); _canvas.SetItems(Array.Empty<PlotItem>()); return; }
         var items = new List<PlotItem>();
         foreach (var p in _placed.Values.Where(p => p.FloorId == _floor.Id))
         {
@@ -1924,6 +2033,7 @@ public sealed class FloorPlanPage : UserControl
         }
         foreach (var item in items)
             if (_devices.TryGetValue(item.Key, out var dev)) (item.Image, item.StateImage, item.AmxStyle) = AmxImages(dev, item.State);
+        _canvas.SetLinks(LinksFor(_floor.Id).ToList());
         _canvas.SetItems(items);
         _list.Invalidate();
     }

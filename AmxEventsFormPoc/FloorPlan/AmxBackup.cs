@@ -37,6 +37,53 @@ public sealed class AmxBackup
 
     public sealed record Page(int Number, string Title, string Background, IReadOnlyList<Symbol> Symbols);
 
+    // A button on a page, from Graphics/<page>.gob (an INI file, one [n] section per
+    // button): caption, position and size in twips (TOP, LEF, HEI, WID), colours as VB
+    // colour numbers (FOR, BAC: red + green*256 + blue*65536), appearance (APP: 0 the
+    // caption alone over the picture, 1 and 3 filled, 2 a standard grey button), font
+    // (FNA, FSI in points, FBO bold) and what it does (TAG kind|0|target).  Kind 1 goes
+    // to page `target` (0: a label, no link); kind 2 is a control ("Enable Test").
+    public sealed record Button(string Caption, int Top, int Left, int Height, int Width, int Fore, int Back,
+                                int Appearance, string FontName, float FontSize, bool Bold, int Kind, int Target);
+
+    public static Dictionary<int, List<Button>> ReadButtons(string backupPath)
+    {
+        var all = new Dictionary<int, List<Button>>();
+        using var zip = ZipFile.OpenRead(backupPath);
+        foreach (var entry in zip.Entries)
+        {
+            if (!entry.FullName.StartsWith("Graphics/", StringComparison.OrdinalIgnoreCase) ||
+                !entry.Name.EndsWith(".gob", StringComparison.OrdinalIgnoreCase) ||
+                !int.TryParse(System.IO.Path.GetFileNameWithoutExtension(entry.Name), out int page)) continue;
+            using var reader = new StreamReader(entry.Open(), Encoding.Latin1);
+            var buttons = new List<Button>();
+            Dictionary<string, string>? section = null;
+            void Finish()
+            {
+                if (section == null) return;
+                string S(string k) => section.TryGetValue(k, out var v) ? v.Trim() : "";
+                int I(string k) => int.TryParse(S(k), out var v) ? v : 0;
+                var tag = S("TAG").Split('|');
+                int.TryParse(tag.Length > 0 ? tag[0] : "", out int kind);
+                int.TryParse(tag.Length > 2 ? tag[2] : "", out int target);
+                float.TryParse(S("FSI"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float size);
+                buttons.Add(new Button(S("CAP"), I("TOP"), I("LEF"), I("HEI"), I("WID"), I("FOR"), I("BAC"), I("APP"),
+                    S("FNA").Length > 0 ? S("FNA") : "Arial", size > 0 ? size : 8, S("FBO").Equals("True", StringComparison.OrdinalIgnoreCase), kind, target));
+            }
+            string? line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                line = line.Trim();
+                if (line.StartsWith('[') && line.EndsWith(']')) { Finish(); section = new(StringComparer.OrdinalIgnoreCase); continue; }
+                int eq = line.IndexOf('=');
+                if (section != null && eq > 0) section[line[..eq]] = line[(eq + 1)..];
+            }
+            Finish();
+            all[page] = buttons;
+        }
+        return all;
+    }
+
     // AMX keeps positions in twips and turns them into pixels with the screen scaling
     // of the PC it runs on, so graphics laid out on a PC at 125% put every symbol 25%
     // further from the top left than 15 twips a pixel would (James: AMX's devices move
