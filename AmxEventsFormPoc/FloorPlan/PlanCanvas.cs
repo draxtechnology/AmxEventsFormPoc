@@ -19,6 +19,8 @@ public sealed class PlotItem
     // imports): its normal picture, and its picture for the current state.
     public SKImage? Image { get; set; }
     public SKImage? StateImage { get; set; }
+    // Drawn AMX's way: with no picture for its state, nothing shows while normal.
+    public bool AmxStyle { get; set; }
     public DeviceState State { get; set; }
 }
 
@@ -250,6 +252,9 @@ public sealed class PlanCanvas : Control
                 AmxSymbols.DrawImage(canvas, picture, s.X, s.Y, size, item.State, _flash, item.Key == _selected,
                                      ring: item.StateImage == null);
             }
+            // An AMX hotspot or highlight with no normal picture shows nothing until
+            // something happens, as in AMX; then the plan's symbol, so it can't be missed.
+            else if (item.AmxStyle && item.State == DeviceState.Normal && item.Key != _selected) continue;
             else AmxSymbols.Draw(canvas, item.Symbol, s.X, s.Y, r, item.State, _flash, item.Key == _selected);
         }
 

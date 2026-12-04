@@ -37,6 +37,27 @@ public sealed class AmxBackup
 
     public sealed record Page(int Number, string Title, string Background, IReadOnlyList<Symbol> Symbols);
 
+    // AMX keeps positions in twips and turns them into pixels with the screen scaling
+    // of the PC it runs on, so graphics laid out on a PC at 125% put every symbol 25%
+    // further from the top left than 15 twips a pixel would (James: AMX's devices move
+    // when the resolution changes).  The scaling a backup was laid out at is taken as
+    // the largest standard one at which its symbols still fit inside their pages'
+    // pictures.  Exeter: 125%; at 100% its symbols reach only three-quarters of the
+    // way across, at 150% one in eight falls off the picture.
+    public static float DetectScale(IEnumerable<(Page Page, int Width, int Height)> pages)
+    {
+        var symbols = pages.SelectMany(p => p.Page.Symbols.Select(s => (Symbol: s, p.Width, p.Height))).ToList();
+        if (symbols.Count == 0) return 1f;
+        foreach (var scale in new[] { 2f, 1.75f, 1.5f, 1.25f })
+        {
+            int inside = symbols.Count(x =>
+                (x.Symbol.Left + x.Symbol.Width) / (float)TwipsPerPixel * scale <= x.Width + 1 &&
+                (x.Symbol.Top + x.Symbol.Height) / (float)TwipsPerPixel * scale <= x.Height + 1);
+            if (inside >= symbols.Count * 0.995) return scale;
+        }
+        return 1f;
+    }
+
     public string Path { get; }
     public IReadOnlyList<Page> Pages { get; }
     public IReadOnlyDictionary<int, (string Name, string PanelType)> Nodes { get; }

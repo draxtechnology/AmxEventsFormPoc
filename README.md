@@ -386,8 +386,18 @@ which picture each symbol uses in each state: "ASD" is a white box normally,
 red in alarm, orange in pre-alarm and blue when isolated.  So devices look as
 they do in AMX, and in an alarm, pre-alarm, fault or disablement they swap to
 that state's picture, alternating with the normal one, as AMX does.  A symbol
-with no normal picture (an area that only shows when something happens) keeps
-the plan's own symbol until then.
+with no normal picture (a hotspot or highlight area) shows nothing until
+something happens, as in AMX; then the plan's own symbol if AMX has no picture
+for that state either.
+
+Positions: AMX keeps them in twips and turns them into pixels with the screen
+scaling of the PC it runs on, so a site laid out at 125% puts everything 25%
+further out than at 100%.  The import works out the scaling the pages were laid
+out at (the largest standard one at which the symbols still fit inside their
+pictures; Exeter is 125%) and places devices with it.
+
+The device list on the plan page shows only for Administrators; everyone else
+gets the plan at full width.
 
 Choosing a symbol in a device's details overrides AMX's for every device with
 that AMX symbol; choosing Unassigned goes back to AMX's.  The pictures travel

@@ -1487,6 +1487,10 @@ public sealed class FloorPlanPage : UserControl
     {
         bool edit = _access.CanEdit;
         foreach (var item in _editItems) item.Enabled = edit;
+        // The device list is for placing devices: Administrators only for now (Mike,
+        // 2026-12-04; Engineers may get it with a third level).  It folds away for
+        // everyone else and the plan takes the full width.
+        _split.Panel1Collapsed = !_access.CanManageUsers;
         _accountsItem.Visible = _access.CanManageUsers;
         _passwordItem.Visible = _access.CurrentUser != null;
         _editButton.Enabled = edit;
@@ -1720,14 +1724,14 @@ public sealed class FloorPlanPage : UserControl
             "AmxEventsFormPoc", "AmxImport", Path.GetFileNameWithoutExtension(path));
         SetStatus("Copying the page pictures out of the backup...");
         UseWaitCursor = true;
-        List<(AmxBackup.Page Page, string File, string Hash, int Height)> extracted;
+        List<(AmxBackup.Page Page, string File, string Hash, int Width, int Height)> extracted;
         try
         {
             extracted = await Task.Run(() => pages.Select(p =>
             {
                 var file = AmxBackup.ExtractBackground(path, p.Background, folder);
                 using var codec = SKCodec.Create(file) ?? throw new InvalidDataException("Unreadable picture " + p.Background);
-                return (p, file, FileHash(file), codec.Info.Height);
+                return (p, file, FileHash(file), codec.Info.Width, codec.Info.Height);
             }).ToList());
         }
         catch (Exception ex) { SetStatus("Could not copy the pictures: " + ex.Message); return; }
@@ -1757,7 +1761,7 @@ public sealed class FloorPlanPage : UserControl
         var known = await KnownFloorsAsync();
         var floorFor = new Dictionary<int, (PlanFloor Floor, int Height)>();
         int added = 0, reused = 0;
-        foreach (var (page, file, hash, height) in extracted)
+        foreach (var (page, file, hash, _, height) in extracted)
         {
             var floor = known.FirstOrDefault(f => f.FileHash.Equals(hash, StringComparison.OrdinalIgnoreCase));
             if (floor != null) { reused++; floor.DwgPath = file; _repo.SaveFloor(floor); }
@@ -1775,13 +1779,15 @@ public sealed class FloorPlanPage : UserControl
         // The device list first, so the placements have devices to show.
         if (await LoadConfigAsync(path)) _repo.SetSetting("ConfigPath", path);
 
-        // Placed at the symbol's centre: AMX measures y down from the top of the
-        // picture, the plan measures it up from the bottom.
+        // Placed at the symbol's centre, at the screen scaling the pages were laid out
+        // at (AmxBackup.DetectScale).  AMX measures y down from the top of the picture,
+        // the plan measures it up from the bottom.
+        float scale = AmxBackup.DetectScale(extracted.Select(e => (e.Page, e.Width, e.Height)));
         var placements = spot.Select(kv =>
         {
             var (floor, height) = floorFor[kv.Value.Page.Number];
             return new PlacedDevice(floor.Id, kv.Key.Node, kv.Key.Loop, kv.Key.Address,
-                kv.Value.Symbol.CentreX, height - kv.Value.Symbol.CentreY);
+                kv.Value.Symbol.CentreX * scale, height - kv.Value.Symbol.CentreY * scale);
         }).ToList();
         // On the UI thread, like every other use of the database connection: SQLite
         // connections aren't safe to share across threads, and alarms arriving during
@@ -1796,7 +1802,7 @@ public sealed class FloorPlanPage : UserControl
         var first = floorFor.Values.Select(v => v.Floor).OrderByDescending(f => _placed.Values.Count(p => p.FloorId == f.Id)).First();
         await ShowFloorAsync(first);
         SetStatus($"Imported {Path.GetFileName(path)}: {added} floors added" + (reused > 0 ? $", {reused} updated" : "") +
-                  $", {placements.Count:N0} devices placed, with AMX’s own symbols ({symbolCount} of them).");
+                  $", {placements.Count:N0} devices placed as laid out at {scale:P0} screen scaling, with AMX’s own symbols ({symbolCount} of them).");
     }
 
     // -------------------------------------------------------------- placement
@@ -1849,12 +1855,14 @@ public sealed class FloorPlanPage : UserControl
     // alternating with the normal one as AMX does.  Unless a symbol has been chosen
     // for it here (choosing Unassigned goes back to AMX's).  Nulls mean the plan's own
     // symbol is drawn instead.
-    private (SKImage? Normal, SKImage? State) AmxImages(PanelDevice d, DeviceState state)
+    // `Amx` says the device is drawn AMX's way, so with no normal picture it shows
+    // nothing until something happens, as in AMX (hotspots and highlight areas).
+    private (SKImage? Normal, SKImage? State, bool Amx) AmxImages(PanelDevice d, DeviceState state)
     {
-        if (d.Format != "AMX" || d.DeviceId <= 0) return (null, null);
-        if (_symbolMap.TryGetValue(d.SymbolCode, out var chosen) && chosen != AmxSymbol.Unassigned) return (null, null);
+        if (d.Format != "AMX" || d.DeviceId <= 0) return (null, null, false);
+        if (_symbolMap.TryGetValue(d.SymbolCode, out var chosen) && chosen != AmxSymbol.Unassigned) return (null, null, false);
         _amxSymbolsFolder ??= _repo.GetSetting(AmxSymbolsSetting) ?? "";
-        if (_amxSymbolsFolder.Length == 0) return (null, null);
+        if (_amxSymbolsFolder.Length == 0) return (null, null, false);
         if (_amxSymbolMap == null)
         {
             _amxSymbolMap = new();
@@ -1879,7 +1887,7 @@ public sealed class FloorPlanPage : UserControl
             _ => null,
         };
         var stateImage = active == null ? null : Picture(pictures.GetValueOrDefault(active));
-        return (normal, stateImage);
+        return (normal, stateImage, true);
     }
 
     private SKImage? Picture(string? file)
@@ -1915,7 +1923,7 @@ public sealed class FloorPlanPage : UserControl
             });
         }
         foreach (var item in items)
-            if (_devices.TryGetValue(item.Key, out var dev)) (item.Image, item.StateImage) = AmxImages(dev, item.State);
+            if (_devices.TryGetValue(item.Key, out var dev)) (item.Image, item.StateImage, item.AmxStyle) = AmxImages(dev, item.State);
         _canvas.SetItems(items);
         _list.Invalidate();
     }
