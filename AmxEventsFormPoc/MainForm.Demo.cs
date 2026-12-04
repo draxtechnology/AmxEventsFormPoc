@@ -35,7 +35,7 @@ public partial class MainForm
     // On the toolbar while demo mode is on: the three things a demo needs, big and
     // obvious, next to Silence.
     private FlowLayoutPanel? _demoStrip;
-    private readonly Button btDemoFire = DemoButton("Fire on another floor", System.Drawing.Color.Firebrick);
+    private readonly Button btDemoFire = DemoButton("Fire", System.Drawing.Color.Firebrick);
     private readonly Button btDemoReset = DemoButton("Reset", System.Drawing.Color.FromArgb(60, 60, 60));
     private readonly Button btDemoStop = DemoButton("Stop demo", System.Drawing.Color.FromArgb(0, 102, 153));
 
@@ -56,7 +56,7 @@ public partial class MainForm
     {
         _baseTitle = Text;
         // File: Log off | Demo mode, Demo options > | Exit.
-        _demoOptions.DropDownItems.Add("&Fire on another floor", null, async (_, _) => await RandomFireAsync());
+        _demoOptions.DropDownItems.Add("&Fire", null, async (_, _) => await RandomFireAsync());
         _demoOptions.DropDownItems.Add("&Test box...", null, (_, _) => ShowTestBox());
         _demoOptions.DropDownItems.Add("&Clear all (reset)", null, (_, _) => ClearDemoEvents());
         var file = mainMenuToolStripMenuItem.DropDownItems;
@@ -141,7 +141,7 @@ public partial class MainForm
         if (p == null)
         {
             MessageBox.Show(this, "There are no devices on a plan yet.  Import an AMX backup (Plan > Import AMX backup), or place some devices.",
-                "Fire on another floor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "Fire", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         if (!_demoMode) return;

@@ -133,6 +133,8 @@ public partial class MainForm : Form
         btEvents.FlatAppearance.BorderSize = 0;
         btEvents.BackColor = Color.Transparent;
         btEvents.Text = "\nEvents";
+        btEvents.TextAlign = ContentAlignment.BottomCenter;
+        btEvents.TextImageRelation = TextImageRelation.ImageAboveText;
         btEvents.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
         btEvents.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
 
@@ -143,8 +145,14 @@ public partial class MainForm : Form
         btHistory.FlatAppearance.BorderSize = 0;
         btHistory.BackColor = Color.Transparent;
         btHistory.Text = "\nHistory";
+        btHistory.TextAlign = ContentAlignment.BottomCenter;
+        btHistory.TextImageRelation = TextImageRelation.ImageAboveText;
         btHistory.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
         btHistory.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
+
+        // Make the button wide enough for its text at any scaling
+        Size textSize = TextRenderer.MeasureText(btHistory.Text, btHistory.Font);
+        btHistory.Width = Math.Max(btHistory.Width, Math.Max(bmp.Width, textSize.Width) + 12);
 
         bmp = IconImage("Back.png");
         bmp.MakeTransparent(Color.White);
@@ -165,8 +173,14 @@ public partial class MainForm : Form
         btForward.FlatAppearance.BorderSize = 0;
         btForward.BackColor = Color.Transparent;
         btForward.Text = "\nForward";
+        btForward.TextAlign = ContentAlignment.BottomCenter;
+        btForward.TextImageRelation = TextImageRelation.ImageAboveText;
         btForward.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
         btForward.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
+
+        // Make the button wide enough for its text at any scaling
+        textSize = TextRenderer.MeasureText(btForward.Text, btForward.Font);
+        btForward.Width = Math.Max(btForward.Width, Math.Max(bmp.Width, textSize.Width) + 12);
 
         // Force the Dock stacking order every time, regardless of whatever order
         // a Designer resave happened to leave the Controls.Add(...) calls in:
