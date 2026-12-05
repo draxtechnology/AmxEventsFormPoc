@@ -40,6 +40,8 @@ public sealed class PanelDevice
     // The key a chosen symbol is stored under: the device code, per format.
     public string SymbolCode => $"{Format}:{DeviceId}";
     public string CodeText => $"{Format} {DeviceId}";
+    // The device's type by name, from its device code (SKF only; "" when unknown).
+    public string DeviceName => AdvancedDevices.Name(this);
 }
 
 // An Advanced panel configuration: the newer .skf format or the older .ncf (Mike,

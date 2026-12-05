@@ -1573,6 +1573,7 @@ public sealed class FloorPlanPage : UserControl
         _list.Columns.Add("Device", 96);
         _list.Columns.Add("Location", 160);
         _list.Columns.Add("Zone", 80);
+        _list.Columns.Add("Type", 120);
         _list.RetrieveVirtualItem += (_, e) => e.Item = ListItem(_listRows[e.ItemIndex]);
         _list.ItemDrag += (_, e) =>
         {
@@ -1598,7 +1599,7 @@ public sealed class FloorPlanPage : UserControl
 
     private ListViewItem ListItem(PanelDevice d)
     {
-        var item = new ListViewItem(new[] { d.RefText, d.Location, d.Zone > 0 ? $"{d.Zone} {d.ZoneText}" : "" });
+        var item = new ListViewItem(new[] { d.RefText, d.Location, d.Zone > 0 ? $"{d.Zone} {d.ZoneText}" : "", d.DeviceName });
         if (_placed.ContainsKey(d.Key)) item.ForeColor = Color.Gray; // already on a plan
         if (_states.TryGetValue(d.Key, out var s) && s != DeviceState.Normal)
             item.BackColor = AmxSymbols.StateColor(s).ToDrawingColor(70);
@@ -1628,6 +1629,7 @@ public sealed class FloorPlanPage : UserControl
                 d.Location.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 d.ZoneText.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 d.NodeName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                d.DeviceName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 d.RefText.Contains(q, StringComparison.OrdinalIgnoreCase));
         _listRows = rows.ToList();
         _list.VirtualListSize = _listRows.Count;
@@ -2147,7 +2149,8 @@ public sealed class FloorPlanPage : UserControl
         var symbol = SymbolFor(d);
         _sSymbol.SelectedItem = _sSymbol.Items.Cast<SymbolChoice>().First(c => c.Symbol == symbol);
         int sameCode = _devices.Values.Count(x => x.SymbolCode == d.SymbolCode);
-        _sSymbolNote.Text = $"Applies to all {sameCode:N0} devices with {d.Format} device code {d.DeviceId}.";
+        _sSymbolNote.Text = $"Applies to all {sameCode:N0} devices with {d.Format} device code {d.DeviceId}" +
+                            (d.DeviceName.Length > 0 ? $" ({d.DeviceName})." : ".");
         _sRemove.Visible = _placed.ContainsKey(key) && _access.CanEdit;
         _sTests.Visible = _demoMode;
 
@@ -2167,6 +2170,7 @@ public sealed class FloorPlanPage : UserControl
     private static string DeviceTypeText(PanelDevice d)
     {
         var parts = new List<string>();
+        if (d.DeviceName.Length > 0) parts.Add(d.DeviceName);
         var io = string.Join(" + ", new[] { d.IsInput ? "input" : null, d.IsOutput ? "output" : null }.Where(x => x != null));
         if (io.Length > 0) parts.Add(io);
         if (d.Channels > 1) parts.Add($"{d.Channels} channels");

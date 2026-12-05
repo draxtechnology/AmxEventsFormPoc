@@ -378,6 +378,12 @@ The app restarts and opens on the imported site, with the site's own
 accounts.  Whatever was there before is kept in a `Before import ...` folder
 under `%LOCALAPPDATA%\AmxEventsFormPoc`, never deleted.
 
+## Advanced device types by name
+
+An SKF gives each device a device ID but no name.  Mike decoded the IDs from the Advanced configuration software (`Advanced Devices.xlsx`, 4 Dec 2026), and `FloorPlan/AdvancedDevices.cs` carries them: 11 is an XP95 Call Point, 39 an Opto, 41 a Multi, 26 a 3-channel IO Unit, and so on, 31 in all.  The name shows in a new Type column in the device list, in the search, in the device's details and beside the symbol choice, and each type starts with its AMX legend symbol (call points, optical, heat, multi, sounders, interfaces) instead of Unassigned.  Ion and beam detectors take the optical symbol, as the legend has none of their own.  A symbol picked by hand still wins.
+
+On the Lambeth sample every loop device now has a name (8,947 of them).  The 258 left are the panel's own circuits (IDs 0, 3 and 4: on-board sounders and peripheral sounders and relays).  NCF device codes are different and aren't covered.
+
 ## AMX's own symbols
 
 **Plan > Import AMX backup** also brings AMX's symbols across from the backup's
