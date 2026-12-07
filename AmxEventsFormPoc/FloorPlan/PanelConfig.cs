@@ -45,6 +45,9 @@ public sealed class PanelDevice
     // (FloorPlanPage.FillTypesFrom), with that type's symbol in TypeSymbol.
     public string TypeName { get; internal set; } = "";
     public AmxSymbol? TypeSymbol { get; internal set; }
+    // AMX only: the AMX symbol's name as imported, kept so a later fill-in from another
+    // panel configuration starts again from AMX's names rather than the last fill's.
+    public string AmxName { get; internal set; } = "";
 
     // The device's type by name: an AMX device's symbol name, else from its SKF
     // device code ("" when unknown).

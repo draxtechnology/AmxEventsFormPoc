@@ -1701,9 +1701,24 @@ public sealed class FloorPlanPage : UserControl
         PanelConfig panel;
         try { panel = await Task.Run(() => PanelConfig.Load(path)); }
         catch (Exception ex) { SetStatus("Could not read the panel configuration: " + ex.Message); return; }
+        var (agree, compared) = CompareTypes(_devices.Values, panel);
+        if (compared >= 10 && agree * 5 < compared * 4 &&
+            MessageBox.Show(this,
+                $"{Path.GetFileName(path)} may not be this site’s.\n\n" +
+                $"Where AMX and the file both give a device’s type, they agree on the kind (detector, call point, sounder) for only {agree} of {compared}.  " +
+                "A file from another site still matches node, loop and address, but gives the wrong types.\n\nUse it anyway?",
+                "Import panel configuration", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            SetStatus("Device types not changed.");
+            return;
+        }
         int filled = FillTypes(_devices.Values, panel);
         if (filled == 0)
         {
+            // FillTypes has put every device back to AMX's own name.
+            _repo.SetSetting(TypesFromSetting, "");
+            FilterList();
+            RefreshCanvasItems();
             SetStatus($"No devices without a type matched {Path.GetFileName(path)} by node, loop and address (AMX node offset {_nodeOffset}).");
             return;
         }
@@ -1717,14 +1732,57 @@ public sealed class FloorPlanPage : UserControl
     // area or button symbol) their type from the panel configuration, matched on node,
     // loop and address; the configuration's nodes are the panels' own, so the AMX node
     // offset is added.  Returns how many were given one.  (Mike, 2026-12-07.)
-    private int FillTypes(IEnumerable<PanelDevice> amxDevices, PanelConfig panel)
+    private Dictionary<(int, int, int), PanelDevice> ByAmxPoint(PanelConfig panel)
     {
         var byPoint = new Dictionary<(int, int, int), PanelDevice>();
         foreach (var p in panel.Devices) byPoint.TryAdd((p.Node + _nodeOffset, p.Loop, p.Address), p);
+        return byPoint;
+    }
+
+    // Whether the panel configuration looks like this site's: of the devices AMX names
+    // and the configuration types at the same point, how many agree on the kind.  Most
+    // devices are detectors, so another site's file still agrees about half the time
+    // (Lambeth's SKF on Exeter: 70 of 124); the right site's should agree on nearly all,
+    // so under 80% asks first.  (Mike loaded a different site's SKF onto Exeter,
+    // 2026-12-07.)
+    private (int Agree, int Compared) CompareTypes(IEnumerable<PanelDevice> amxDevices, PanelConfig panel)
+    {
+        var byPoint = ByAmxPoint(panel);
+        int agree = 0, compared = 0;
+        foreach (var d in amxDevices)
+        {
+            var amx = AmxSymbols.FromAmxName(d.AmxName);
+            if (d.Format != "AMX" || amx == AmxSymbol.Unassigned) continue;
+            if (!byPoint.TryGetValue((d.Node, d.Loop, d.Address), out var p)) continue;
+            var cfg = AmxSymbols.Default(p);
+            if (cfg == AmxSymbol.Unassigned) continue;
+            compared++;
+            if (Kind(cfg) == Kind(amx)) agree++;
+        }
+        return (agree, compared);
+    }
+
+    // Broad kind for that comparison: AMX often draws any detector with one detector
+    // symbol, so optical, heat, multi and void count as the same.
+    private static int Kind(AmxSymbol s) => s switch
+    {
+        AmxSymbol.OpticalDetector or AmxSymbol.HeatDetector or AmxSymbol.MultiDetector or AmxSymbol.VoidDetector => 1,
+        AmxSymbol.CallPoint => 2,
+        AmxSymbol.SounderBase => 3,
+        _ => 4,
+    };
+
+    private int FillTypes(IEnumerable<PanelDevice> amxDevices, PanelConfig panel)
+    {
+        var byPoint = ByAmxPoint(panel);
         int filled = 0;
         foreach (var d in amxDevices)
         {
-            if (d.Format != "AMX" || AmxSymbols.FromAmxName(d.TypeName) != AmxSymbol.Unassigned) continue;
+            if (d.Format != "AMX") continue;
+            // Start again from AMX's own names, so a second file replaces the first's.
+            d.TypeName = d.AmxName;
+            d.TypeSymbol = null;
+            if (AmxSymbols.FromAmxName(d.AmxName) != AmxSymbol.Unassigned) continue;
             if (!byPoint.TryGetValue((d.Node, d.Loop, d.Address), out var p) || p.DeviceName.Length == 0) continue;
             d.TypeName = p.DeviceName;
             var symbol = AmxSymbols.Default(p);
