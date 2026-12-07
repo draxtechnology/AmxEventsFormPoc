@@ -56,7 +56,7 @@ public sealed class PlanCanvas : Control
     public const string DragFormat = "DraxPlanDevice";
 
     public event Action<string>? DeviceClicked;
-    public event Action<string>? DeviceDoubleClicked;
+    public event Action<string>? DeviceRightClicked;
     public event Action<long>? LinkClicked;
     public event Action<PlotLink>? ControlClicked;
 
@@ -519,6 +519,15 @@ public sealed class PlanCanvas : Control
             return;
         }
 
+        // Right-clicking a device opens the Disable / Enable box (AMX uses a double-click,
+        // but here a click opens the side panel; Mike, 2026-12-07).
+        if (e.Button == MouseButtons.Right)
+        {
+            if (!_areaMode && Math.Abs(e.X - _down.X) + Math.Abs(e.Y - _down.Y) <= 4 && HitDevice(e.Location) is { } hit)
+                DeviceRightClicked?.Invoke(hit.Key);
+            return;
+        }
+
         if (!_moved)
         {
             if (_dragKey != null) DeviceClicked?.Invoke(_dragKey);
@@ -535,14 +544,6 @@ public sealed class PlanCanvas : Control
             if (item != null) DeviceMoved?.Invoke(item.Key, item.X, item.Y);
         }
         _dragKey = null;
-    }
-
-    // Double-clicking a device: AMX opens its Disable / Enable box this way.
-    protected override void OnMouseDoubleClick(MouseEventArgs e)
-    {
-        base.OnMouseDoubleClick(e);
-        if (e.Button == MouseButtons.Left && !_areaMode && HitDevice(e.Location) is { } hit)
-            DeviceDoubleClicked?.Invoke(hit.Key);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)

@@ -149,7 +149,7 @@ public sealed class FloorPlanPage : UserControl
         _canvas.DeviceDropped += OnDeviceDropped;
         _canvas.DeviceMoved += OnDeviceMoved;
         _canvas.DeviceClicked += key => ShowSlideOut(key);
-        _canvas.DeviceDoubleClicked += ShowIsolationBox;
+        _canvas.DeviceRightClicked += ShowIsolationBox;
         _canvas.BackgroundClicked += () => HideSlideOut();
         _canvas.ControlClicked += link => { if (link.Control != null) ControlRequested?.Invoke(link.Caption, link.Control); };
         _canvas.LinkClicked += async target =>
@@ -2009,8 +2009,10 @@ public sealed class FloorPlanPage : UserControl
     // AMX's control action codes for one device (Controls.vld; MainForm.Controls).
     private const int DisableDeviceAction = 108, EnableDeviceAction = 109;
 
-    // Double-clicking a device on the plan opens AMX's isolation box: Disable Input,
-    // Enable Input, Close (Mike's AMX screenshot, 2026-12-07).  A choice goes the same
+    // Right-clicking a device on the plan opens AMX's isolation box: Disable Input,
+    // Enable Input, Close (Mike's AMX screenshot, 2026-12-07).  AMX opens it with a
+    // double-click; here a click opens the side panel, so it's a right-click.  Open
+    // to every user, as in AMX (Mike).  A choice goes the same
     // way as an AMX control button (ControlRequested), so demo mode acts it out and
     // live says sending to panels isn't switched on yet.
     private void ShowIsolationBox(string key)
