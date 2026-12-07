@@ -149,7 +149,8 @@ public sealed class FloorPlanPage : UserControl
         _canvas.DeviceDropped += OnDeviceDropped;
         _canvas.DeviceMoved += OnDeviceMoved;
         _canvas.DeviceClicked += key => ShowSlideOut(key);
-        _canvas.DeviceRightClicked += ShowIsolationBox;
+        // Opened once the mouse-up has finished, not from inside it.
+        _canvas.DeviceRightClicked += key => BeginInvoke(() => ShowIsolationBox(key));
         _canvas.BackgroundClicked += () => HideSlideOut();
         _canvas.ControlClicked += link => { if (link.Control != null) ControlRequested?.Invoke(link.Caption, link.Control); };
         _canvas.LinkClicked += async target =>
@@ -2028,6 +2029,9 @@ public sealed class FloorPlanPage : UserControl
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false,
+            // The main window is TopMost: without this the box went behind it and,
+            // being modal, left the app looking locked up (Mike, 2026-12-07).
+            TopMost = true,
             BackColor = Color.FromArgb(0xC0, 0xC0, 0x00),   // AMX's olive
             AutoScaleMode = AutoScaleMode.Dpi,
             ClientSize = new Size(300, 210),
