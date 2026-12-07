@@ -852,6 +852,8 @@ public partial class MainForm : Form
 
     private void aboutToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        System.Windows.Forms.MessageBox.Show("AMX c# 64 bit native form", "About");
+        // Owned by this window: with no owner the box could open behind this TopMost
+        // window and leave the app looking locked up.
+        System.Windows.Forms.MessageBox.Show(this, "AMX c# 64 bit native form", "About");
     }
 }

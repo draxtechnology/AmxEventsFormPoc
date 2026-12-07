@@ -78,7 +78,10 @@ internal static class Program
         _reporting = true;
         try
         {
-            MessageBox.Show(Form.ActiveForm, $"Something went wrong, but events are still being shown.\n\n{ex?.Message}\n\nDetails are in {CrashLog}",
+            // An owner even when no window is active (the app is TopMost): an unowned
+            // box can sit behind it and look like a lock-up.
+            var owner = Form.ActiveForm ?? Application.OpenForms.Cast<Form>().LastOrDefault(f => f.Visible);
+            MessageBox.Show(owner, $"Something went wrong, but events are still being shown.\n\n{ex?.Message}\n\nDetails are in {CrashLog}",
                 "AMX events", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         catch { }
