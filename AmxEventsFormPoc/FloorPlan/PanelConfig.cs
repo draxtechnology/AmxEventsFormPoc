@@ -40,8 +40,12 @@ public sealed class PanelDevice
     // The key a chosen symbol is stored under: the device code, per format.
     public string SymbolCode => $"{Format}:{DeviceId}";
     public string CodeText => $"{Format} {DeviceId}";
-    // The device's type by name, from its device code (SKF only; "" when unknown).
-    public string DeviceName => AdvancedDevices.Name(this);
+    // AMX only: the name of the device's AMX symbol (Symbol.idx), e.g. "Apollo Discovery Small".
+    public string TypeName { get; init; } = "";
+
+    // The device's type by name: an AMX device's symbol name, else from its SKF
+    // device code ("" when unknown).
+    public string DeviceName => TypeName.Length > 0 ? TypeName : AdvancedDevices.Name(this);
 }
 
 // An Advanced panel configuration: the newer .skf format or the older .ncf (Mike,

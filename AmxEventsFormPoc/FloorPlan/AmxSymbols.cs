@@ -48,8 +48,28 @@ public static class AmxSymbols
     public static AmxSymbol Default(PanelDevice d)
     {
         if (AdvancedDevices.Symbol(d) is { } known) return known;
+        if (d.Format == "AMX") return FromAmxName(d.TypeName);
         if (d.HasSounderOutput) return AmxSymbol.SounderBase;
         if (d.HasRelayOutput || d.Channels > 1) return AmxSymbol.Interface;
+        return AmxSymbol.Unassigned;
+    }
+
+    // An AMX device starts with the symbol its AMX symbol's name says ("Apollo
+    // Discovery Small" is the green S smoke detector, "MCP" a call point; Exeter's
+    // Symbol.idx).  A detector with a sounder base ("Smoke/Sounder") is the detector.
+    // Anything else (buttons, titles, areas, plant alarms) stays Unassigned.
+    public static AmxSymbol FromAmxName(string name)
+    {
+        // Whole words only: "Northcott Theater" is not a heat detector.
+        bool Has(string pattern) => System.Text.RegularExpressions.Regex.IsMatch(name, $@"\b({pattern})\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (Has("mcp|call ?point|break ?glass")) return AmxSymbol.CallPoint;
+        if (Has("multi|multi ?sensor")) return AmxSymbol.MultiDetector;
+        if (Has("heat")) return AmxSymbol.HeatDetector;
+        if (Has("void")) return AmxSymbol.VoidDetector;
+        if (Has("smoke|discovery|optical|opto|asd|beam|xp95|ion")) return AmxSymbol.OpticalDetector;
+        if (Has("sounder|beacon|vad")) return AmxSymbol.SounderBase;
+        if (Has("interface")) return AmxSymbol.Interface;
         return AmxSymbol.Unassigned;
     }
 

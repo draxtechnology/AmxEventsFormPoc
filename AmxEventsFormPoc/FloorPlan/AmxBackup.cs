@@ -360,6 +360,7 @@ public sealed class AmxBackup
     // becomes its location text.  Symbols are chosen per AMX symbol number.
     public PanelConfig ToConfig()
     {
+        var symbolNames = SymbolNames();
         var labels = new Dictionary<Device, (string Label, int Symbol)>();
         var zones = new Dictionary<Device, (int Zone, string Text)>();
         var all = new HashSet<Device>();
@@ -388,6 +389,7 @@ public sealed class AmxBackup
                 NodeName = Nodes.TryGetValue(d.Node, out var n) ? n.Name : "",
                 Location = string.IsNullOrEmpty(l.Label) ? zn.Text ?? "" : l.Label,
                 DeviceId = l.Symbol,
+                TypeName = symbolNames.TryGetValue(l.Symbol, out var sn) ? sn : "",
                 Channels = 1,
             };
         });
@@ -399,6 +401,24 @@ public sealed class AmxBackup
             PointCount = all.Count,
             PanelCount = all.Select(d => d.Node).Distinct().Count(),
         };
+    }
+
+    // Each AMX symbol's name (Symbol.idx), by symbol number: what type a device shown
+    // with it is.  None when the backup has no index or it can't be read.
+    private Dictionary<int, string> SymbolNames()
+    {
+        try
+        {
+            using var zip = ZipFile.OpenRead(Path);
+            var entry = zip.Entries.FirstOrDefault(e => e.FullName.StartsWith("Symbols/", StringComparison.OrdinalIgnoreCase)
+                                                        && e.Name.Equals("Symbol.idx", StringComparison.OrdinalIgnoreCase));
+            if (entry == null) return new();
+            using var s = entry.Open();
+            using var m = new MemoryStream();
+            s.CopyTo(m);
+            return ReadSymbolIndex(m.ToArray()).Where(kv => kv.Value.Name.Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value.Name);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return new(); }
     }
 
     public static readonly System.Text.RegularExpressions.Regex ZoneLabel = new(@"^Z(\d+):\s*(.*)$");
