@@ -390,7 +390,6 @@ public sealed class AmxBackup
                 Location = string.IsNullOrEmpty(l.Label) ? zn.Text ?? "" : l.Label,
                 DeviceId = l.Symbol,
                 TypeName = symbolNames.TryGetValue(l.Symbol, out var sn) ? sn : "",
-                AmxName = sn ?? "",
                 Channels = 1,
             };
         });
