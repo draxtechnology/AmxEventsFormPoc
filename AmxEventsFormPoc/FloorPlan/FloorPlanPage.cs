@@ -2037,7 +2037,7 @@ public sealed class FloorPlanPage : UserControl
     // double-click; here a click opens the side panel, so it's a right-click.  Open
     // to every user, as in AMX (Mike).  A choice goes the same
     // way as an AMX control button (ControlRequested), so demo mode acts it out and
-    // live says sending to panels isn't switched on yet.
+    // live sends it to the panel (MainForm.Controls).
     private void ShowIsolationBox(string key)
     {
         if (!_devices.TryGetValue(key, out var d)) return;
