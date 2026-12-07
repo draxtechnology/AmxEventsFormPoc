@@ -549,11 +549,43 @@ public sealed class PlanCanvas : Control
         ViewChanged();
     }
 
+    // The size the view was last laid out at, so a resize can tell whether the plan
+    // was showing the whole floor at that size.
+    private Size _lastSize;
+
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        if (_fitPending) FitToContent();
-        else ViewChanged();
+        var was = _lastSize;
+        _lastSize = Size;
+        if (_fitPending) { FitToContent(); return; }
+        // If the whole floor was showing (nobody had zoomed or panned), fit it again
+        // to the new size.  The device list folding away when not logged on as an
+        // Administrator widens the plan after the first fit, and without this the
+        // floor stayed small in the middle (Mike, 2026-12-07).
+        if (_anim is { } a)
+        {
+            // Mid-way through easing back to the whole floor: aim at the new size's fit.
+            if (IsFit(was, a.S1, a.X1, a.Y1) && Width >= 200 && Height >= 150)
+                _anim = a with { S1 = FitScale };
+        }
+        else if (IsFit(was, _scale, _cx, _cy))
+        {
+            FitToContent();
+            return;
+        }
+        ViewChanged();
+    }
+
+    // Whether a view (scale and centre) shows the whole floor at the given size.
+    private bool IsFit(Size size, float scale, float cx, float cy)
+    {
+        if (size.Width < 200 || size.Height < 150 || _content.Width <= 0 || _content.Height <= 0) return false;
+        float fit = Math.Min(size.Width / _content.Width, size.Height / _content.Height) * 0.95f;
+        float tol = 2f / scale;   // a couple of pixels either way
+        return Math.Abs(scale - fit) <= fit * 0.01f
+            && Math.Abs(cx - _content.MidX) <= tol
+            && Math.Abs(cy - _content.MidY) <= tol;
     }
 
     protected override void OnVisibleChanged(EventArgs e)
