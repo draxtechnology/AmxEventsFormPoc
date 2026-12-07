@@ -1972,10 +1972,11 @@ public sealed class FloorPlanPage : UserControl
             floorFor[page.Number] = (floor, height);
         }
 
-        // The device list first, so the placements have devices to show.  A different
-        // backup drops the panel configuration the last one took its missing types from.
-        if (!string.Equals(_repo.GetSetting("ConfigPath"), path, StringComparison.OrdinalIgnoreCase))
-            _repo.SetSetting(TypesFromSetting, "");
+        // The device list first, so the placements have devices to show.  An import shows
+        // the devices as AMX has them: the panel configuration types were filled in from
+        // is dropped, even for the same backup, so a wrong file is undone by importing
+        // again (Mike, 2026-12-07).
+        _repo.SetSetting(TypesFromSetting, "");
         if (await LoadConfigAsync(path)) { _repo.SetSetting("ConfigPath", path); ForgetSymbolChoices(); }
 
         // Placed at the symbol's centre, at the screen scaling the pages were laid out
