@@ -724,7 +724,7 @@ public sealed class FloorPlanPage : UserControl
             catch (Exception ex) { SetStatus("Could not read the PDF: " + ex.Message); return; }
             if (pages > 1)
             {
-                var answer = Microsoft.VisualBasic.Interaction.InputBox(
+                var answer = AskText(
                     $"{Path.GetFileName(path)} has {pages} pages.  Which page is {floor.Name}?",
                     "Replace drawing", Math.Min(floor.Page + 1, pages).ToString());
                 if (answer.Length == 0) return;
@@ -1158,7 +1158,7 @@ public sealed class FloorPlanPage : UserControl
     {
         if (!RequireEdit()) return;
         if (_plan == null || _floor == null) return;
-        var name = Microsoft.VisualBasic.Interaction.InputBox("Name for this floor:", "New floor", "Level " + (_floors.Count));
+        var name = AskText("Name for this floor:", "New floor", "Level " + (_floors.Count));
         if (string.IsNullOrWhiteSpace(name)) { SetStatus(""); return; }
         var floor = new PlanFloor
         {
@@ -1180,7 +1180,7 @@ public sealed class FloorPlanPage : UserControl
     private void RenameFloor()
     {
         if (_floor == null) return;
-        var name = Microsoft.VisualBasic.Interaction.InputBox("Floor name:", "Rename floor", _floor.Name);
+        var name = AskText("Floor name:", "Rename floor", _floor.Name);
         if (string.IsNullOrWhiteSpace(name)) return;
         _floor.Name = name.Trim();
         _repo.SaveFloor(_floor);
@@ -1284,9 +1284,31 @@ public sealed class FloorPlanPage : UserControl
         await ShowFloorAsync(_floor);
     }
 
+    // A one-line question, in place of VB's InputBox: that box has no owner and isn't
+    // TopMost, so it opened behind the TopMost main window and, being modal, locked
+    // the app (Mike, AMX node offset, 2026-12-07).  Returns "" on Cancel, as InputBox did.
+    private string AskText(string prompt, string title, string initial)
+    {
+        using var form = new Form
+        {
+            Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, TopMost = true,
+            AutoScaleMode = AutoScaleMode.Dpi, ClientSize = new Size(420, 150), Font = new Font("Segoe UI", 9.5f),
+        };
+        var label = new Label { Text = prompt, Left = 12, Top = 12, Width = 396, Height = 54 };
+        var box = new TextBox { Text = initial, Left = 12, Top = 72, Width = 396 };
+        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Left = 252, Top = 110, Width = 75 };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Left = 333, Top = 110, Width = 75 };
+        form.Controls.AddRange(new Control[] { label, box, ok, cancel });
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+        form.Shown += (_, _) => { box.Focus(); box.SelectAll(); };
+        return form.ShowDialog(FindForm()) == DialogResult.OK ? box.Text : "";
+    }
+
     private void SetNodeOffset()
     {
-        var text = Microsoft.VisualBasic.Interaction.InputBox(
+        var text = AskText(
             "The panel's AMX node offset (giAmx1Offset in AdvMan.ini). A device on configuration panel N reports to AMX as node N + offset.",
             "AMX node offset", _nodeOffset.ToString());
         if (!int.TryParse(text, out var o)) return;
