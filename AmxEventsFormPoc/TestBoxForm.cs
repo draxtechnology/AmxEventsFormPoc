@@ -25,7 +25,7 @@ public sealed class TestBoxForm : Form
     private readonly NumericUpDown _loop = new() { Minimum = 0, Maximum = 255, Width = 60 };
     private readonly NumericUpDown _input = new() { Minimum = 0, Maximum = 255, Width = 60 };
     private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
-    private readonly Label _status = new() { AutoSize = false, Width = 520, Height = 36, ForeColor = Color.DimGray };
+    private readonly Label _status = new() { AutoSize = false, Width = 520, Height = 36, ForeColor = Theme.Muted };
     private bool _filling;
 
     private sealed record Kind(string Name, int InputType, string Type, int TypeId)

@@ -270,7 +270,7 @@ partial class MainForm
         //
         // pnlFooter
         //
-        pnlFooter.BackColor = Color.FromArgb(240, 240, 250);
+        pnlFooter.BackColor = Theme.Footer;
         pnlFooter.Controls.Add(lblActive);
         pnlFooter.Dock = DockStyle.Bottom;
         pnlFooter.Location = new Point(0, 806);
@@ -283,7 +283,7 @@ partial class MainForm
         // lblActive
         //
         lblActive.AutoSize = true;
-        lblActive.ForeColor = Color.Black;
+        lblActive.ForeColor = Theme.Text;
         lblActive.Location = new Point(8, 7);
         lblActive.Margin = new Padding(0, 2, 0, 0);
         lblActive.Name = "lblActive";

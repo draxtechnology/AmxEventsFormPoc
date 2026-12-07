@@ -16,7 +16,7 @@ public sealed class AccountDialog : Form
     private readonly ComboBox _role = new() { Width = 260, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly TextBox _password = new() { Width = 260, UseSystemPasswordChar = true };
     private readonly TextBox _confirm = new() { Width = 260, UseSystemPasswordChar = true };
-    private readonly Label _error = new() { AutoSize = false, Width = 360, Height = 36, ForeColor = Color.Firebrick };
+    private readonly Label _error = new() { AutoSize = false, Width = 360, Height = 36, ForeColor = Theme.ErrorText };
 
     public string UserName => _name.Text.Trim();
     public string Password => _password.Text;
@@ -77,7 +77,7 @@ public sealed class AccountDialog : Form
         if (mode != Mode.LogOn)
         {
             Row("Confirm password", _confirm);
-            var hint = new Label { Text = $"At least {PlanAccess.MinPasswordLength} characters.", AutoSize = true, ForeColor = Color.DimGray };
+            var hint = new Label { Text = $"At least {PlanAccess.MinPasswordLength} characters.", AutoSize = true, ForeColor = Theme.Muted };
             grid.Controls.Add(new Label());
             grid.Controls.Add(hint);
         }
@@ -147,7 +147,7 @@ public sealed class AccountsDialog : Form
 
         var note = new Label
         {
-            Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(8, 4, 8, 4), ForeColor = Color.DimGray,
+            Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(8, 4, 8, 4), ForeColor = Theme.Muted,
             Text = "Engineers can change the floor plans.  Administrators can as well, and manage these accounts.  Anyone can view the plans without logging on.",
         };
         Controls.Add(note);

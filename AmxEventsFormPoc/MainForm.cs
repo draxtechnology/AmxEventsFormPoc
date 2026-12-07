@@ -135,8 +135,8 @@ public partial class MainForm : Form
         btEvents.Text = "\nEvents";
         btEvents.TextAlign = ContentAlignment.BottomCenter;
         btEvents.TextImageRelation = TextImageRelation.ImageAboveText;
-        btEvents.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
-        btEvents.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
+        btEvents.FlatAppearance.MouseOverBackColor = Theme.ButtonHover;
+        btEvents.FlatAppearance.MouseDownBackColor = Theme.ButtonDown;
 
         bmp = IconImage("History.png");
         bmp.MakeTransparent(Color.White);
@@ -147,8 +147,8 @@ public partial class MainForm : Form
         btHistory.Text = "\nHistory";
         btHistory.TextAlign = ContentAlignment.BottomCenter;
         btHistory.TextImageRelation = TextImageRelation.ImageAboveText;
-        btHistory.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
-        btHistory.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
+        btHistory.FlatAppearance.MouseOverBackColor = Theme.ButtonHover;
+        btHistory.FlatAppearance.MouseDownBackColor = Theme.ButtonDown;
 
         // Make the button wide enough for its text at any scaling
         Size textSize = TextRenderer.MeasureText(btHistory.Text, btHistory.Font);
@@ -161,8 +161,8 @@ public partial class MainForm : Form
         btBack.FlatAppearance.BorderSize = 0;
         btBack.BackColor = Color.Transparent;
         btBack.Text = "\nBack";
-        btBack.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
-        btBack.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
+        btBack.FlatAppearance.MouseOverBackColor = Theme.ButtonHover;
+        btBack.FlatAppearance.MouseDownBackColor = Theme.ButtonDown;
         btBack.Click += (_, _) => ShowEventsPage(); // only meaningful action it has right now: leave the History page
         btEvents.Click += (_, _) => ShowEventsPage();
 
@@ -175,8 +175,8 @@ public partial class MainForm : Form
         btForward.Text = "\nForward";
         btForward.TextAlign = ContentAlignment.BottomCenter;
         btForward.TextImageRelation = TextImageRelation.ImageAboveText;
-        btForward.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
-        btForward.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
+        btForward.FlatAppearance.MouseOverBackColor = Theme.ButtonHover;
+        btForward.FlatAppearance.MouseDownBackColor = Theme.ButtonDown;
 
         // Make the button wide enough for its text at any scaling
         textSize = TextRenderer.MeasureText(btForward.Text, btForward.Font);
@@ -280,6 +280,7 @@ public partial class MainForm : Form
         colText.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
 
         eventsGrid.Columns.AddRange(colDate, colTime, colType, colAmxRef, colInputType, colText);
+        Theme.StyleGrid(eventsGrid);
     }
 
     // Builds the History page's controls and adds them to the form, hidden
@@ -295,6 +296,7 @@ public partial class MainForm : Form
         hColInputType.DataPropertyName = "InputType"; hColInputType.HeaderText = "Input Type"; hColInputType.Name = "hColInputType"; hColInputType.Width = 80;
         hColText.DataPropertyName = "CombinedText"; hColText.HeaderText = "Text"; hColText.Name = "hColText"; hColText.Width = 320; hColText.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         historyGrid.Columns.AddRange(hColDate, hColTime, hColType, hColAmxRef, hColInputType, hColText);
+        Theme.StyleGrid(historyGrid);
         historyGrid.DataSource = _historyRows;
 
         btHistorySearch.Click += (_, _) => RunHistorySearch();
@@ -326,8 +328,8 @@ public partial class MainForm : Form
         btPlan.FlatAppearance.BorderSize = 0;
         btPlan.BackColor = Color.Transparent;
         btPlan.Text = "\nPlan";
-        btPlan.FlatAppearance.MouseOverBackColor = Color.FromArgb(210, 209, 198);
-        btPlan.FlatAppearance.MouseDownBackColor = Color.FromArgb(190, 189, 178);
+        btPlan.FlatAppearance.MouseOverBackColor = Theme.ButtonHover;
+        btPlan.FlatAppearance.MouseDownBackColor = Theme.ButtonDown;
         btPlan.Click += (_, _) => ShowPlanPage();
         pnlStatus.Controls.Add(btPlan);
         pnlStatus.Controls.SetChildIndex(btPlan, pnlStatus.Controls.GetChildIndex(btHistory) + 1);
@@ -741,14 +743,7 @@ public partial class MainForm : Form
         var row = _visibleEvents[e.RowIndex];
         if (e.ColumnIndex == colInputType.Index && row.InputType == DraxEventRow.NoInputType) { e.Value = ""; e.FormattingApplied = true; }
 
-        e.CellStyle!.ForeColor = row.Family switch
-        {
-            "alarm" => Color.Firebrick,
-            "fault" => Color.DarkOrange,
-            "isolation" => Color.DarkGoldenrod,
-            "control" => Color.SteelBlue,
-            _ => SystemColors.ControlText,
-        };
+        e.CellStyle!.ForeColor = Theme.EventText(row.Family);
 
         if (row.On && (row.Family == "alarm" || row.Family == "fault"))
         {

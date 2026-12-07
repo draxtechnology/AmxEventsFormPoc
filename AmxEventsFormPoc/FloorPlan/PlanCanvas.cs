@@ -108,7 +108,7 @@ public sealed class PlanCanvas : Control
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         AllowDrop = true;
-        BackColor = Color.White;
+        BackColor = Theme.PlanSurround.ToDrawingColor(255);
         _settle.Tick += (_, _) => { _settle.Stop(); RenderPlanCache(); Invalidate(); };
         _flashTimer.Tick += (_, _) => { _flash = !_flash; if (_items.Any(i => i.State != DeviceState.Normal)) Invalidate(); };
         _flashTimer.Start();
@@ -230,7 +230,7 @@ public sealed class PlanCanvas : Control
 
     private void Draw(SKCanvas canvas)
     {
-        canvas.Clear(SKColors.White);
+        canvas.Clear(Theme.PlanSurround);
 
         if (_picture == null)
         {
@@ -293,9 +293,9 @@ public sealed class PlanCanvas : Control
 
         if (!string.IsNullOrEmpty(StatusText))
         {
-            using var p = new SKPaint { Color = new SKColor(90, 90, 90), IsAntialias = true };
+            using var p = new SKPaint { Color = Theme.PlanCaption, IsAntialias = true };
             using var f = new SKFont { Size = 12 };
-            using var back = new SKPaint { Color = SKColors.White.WithAlpha(230) };
+            using var back = new SKPaint { Color = Theme.PlanSurround.WithAlpha(230) };
             float w = f.MeasureText(StatusText);
             canvas.DrawRect(0, Height - 24, w + 16, 24, back);
             canvas.DrawText(StatusText, 8, Height - 8, SKTextAlign.Left, f, p);
@@ -366,10 +366,13 @@ public sealed class PlanCanvas : Control
         if (_picture == null || Width <= 0 || Height <= 0) return;
         using var surface = SKSurface.Create(new SKImageInfo(Width, Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         var c = surface.Canvas;
-        c.Clear(SKColors.White);
+        c.Clear(Theme.PlanSurround);
         c.Translate(Width / 2f, Height / 2f);
         c.Scale(_scale, -_scale);
         c.Translate(-_cx, -_cy);
+        // The drawing itself stays white in dark mode: only the area round it darkens.
+        using (var paper = new SKPaint { Color = SKColors.White })
+            c.DrawRect(_content, paper);
         c.DrawPicture(_picture);
         _planCache?.Dispose();
         _planCache = surface.Snapshot();

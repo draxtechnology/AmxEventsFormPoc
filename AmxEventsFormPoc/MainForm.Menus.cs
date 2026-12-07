@@ -4,7 +4,7 @@ namespace AmxEventsFormPoc;
 
 // The menu bar, laid out like a standard Windows application:
 //   File    Log off, Demo >, Exit
-//   View    Events, History, Plan (the same as the toolbar buttons)
+//   View    Events, History, Plan (the same as the toolbar buttons), Theme >
 //   Tools   Alarm sounds..., Service reports >
 //   Help    About
 // The designer still holds AMX's original menus (Main Menu, Smart, Management,
@@ -31,6 +31,8 @@ public partial class MainForm
         view.DropDownItems.Add("&Events", null, (_, _) => ShowEventsPage());
         view.DropDownItems.Add("&History", null, (_, _) => ShowHistoryPage());
         view.DropDownItems.Add("&Plan", null, (_, _) => ShowPlanPage());
+        view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(ThemeMenu());
         menuStrip1.Items.Insert(menuStrip1.Items.IndexOf(mainMenuToolStripMenuItem) + 1, view);
 
         // Tools: what was Engineer (Alarm sounds...) and Smart (Service reports).
@@ -46,5 +48,36 @@ public partial class MainForm
         // Nothing in these yet.
         managementToolStripMenuItem.Visible = false;
         windowToolStripMenuItem.Visible = false;
+    }
+
+    // View > Theme: Light, Dark or Follow Windows, for this PC.  Windows Forms sets its
+    // colour mode as the app starts, so a change asks to restart.
+    private ToolStripMenuItem ThemeMenu()
+    {
+        var menu = new ToolStripMenuItem("&Theme");
+        foreach (var (choice, text) in new[] { (ThemeChoice.Light, "&Light"), (ThemeChoice.Dark, "&Dark"), (ThemeChoice.FollowWindows, "&Follow Windows") })
+        {
+            var item = new ToolStripMenuItem(text) { Checked = Theme.Choice == choice };
+            item.Click += (_, _) => ChooseTheme(choice);
+            menu.DropDownItems.Add(item);
+        }
+        return menu;
+    }
+
+    private void ChooseTheme(ThemeChoice choice)
+    {
+        if (choice == Theme.Choice) return;
+        try { Theme.Save(choice); }
+        catch (System.Exception ex)
+        {
+            MessageBox.Show(this, "Couldn’t save the theme: " + ex.Message, "Theme", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (MessageBox.Show(this, "The new theme shows when the app next starts.  Restart now?", "Theme",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+        {
+            Program.RestartRequested = true;
+            Close();
+        }
     }
 }

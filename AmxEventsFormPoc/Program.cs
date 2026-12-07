@@ -64,6 +64,7 @@ internal static class Program
         Application.SetHighDpiMode(HighDpiMode.SystemAware);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        Theme.Apply();
         Application.Run(new MainForm());
     }
 

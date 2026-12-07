@@ -95,18 +95,18 @@ public sealed class FloorPlanPage : UserControl
     private readonly ToolStripButton _followButton = new("Follow alarms") { CheckOnClick = true, Checked = true, ToolTipText = "Zoom to a device and open its details when it goes into alarm" };
     private readonly ToolStripButton _logOnButton = new("Log on") { ToolTipText = "Log on to change the floor plans" };
     private readonly ToolStripButton _undockButton = new("Undock") { ToolTipText = "Open the plan in its own window, for a second screen" };
-    private readonly ToolStripLabel _status = new() { ForeColor = Color.DimGray };
+    private readonly ToolStripLabel _status = new() { ForeColor = Theme.Muted };
     private readonly SplitContainer _split = new() { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1, SplitterWidth = 5 };
     private readonly TextBox _search = new() { Dock = DockStyle.Top, PlaceholderText = "Search devices (location, zone, N1 L2 D3)" };
     private readonly CheckBox _unplacedOnly = new() { Dock = DockStyle.Top, Text = "Not yet on a plan", Height = 24, Padding = new Padding(4, 0, 0, 0) };
-    private readonly Label _listInfo = new() { Dock = DockStyle.Bottom, Height = 46, ForeColor = Color.DimGray, Padding = new Padding(4) };
+    private readonly Label _listInfo = new() { Dock = DockStyle.Bottom, Height = 46, ForeColor = Theme.Muted, Padding = new Padding(4) };
     private readonly ListView _list = new()
     {
         Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, VirtualMode = true,
         HeaderStyle = ColumnHeaderStyle.Nonclickable, HideSelection = false,
     };
     private readonly PlanCanvas _canvas = new() { Dock = DockStyle.Fill };
-    private readonly Panel _slide = new() { Dock = DockStyle.Right, Width = 0, BackColor = Color.FromArgb(248, 248, 246), Padding = new Padding(12) };
+    private readonly Panel _slide = new() { Dock = DockStyle.Right, Width = 0, BackColor = Theme.SidePanel, Padding = new Padding(12) };
     private readonly System.Windows.Forms.Timer _slideTimer = new() { Interval = 15 };
     private int _slideTarget;
 
@@ -115,7 +115,7 @@ public sealed class FloorPlanPage : UserControl
     private readonly Label _sDetails = new() { Dock = DockStyle.Top, Height = 132, Font = new Font("Consolas", 9f) };
     private readonly Label _sSymbolLabel = new() { Dock = DockStyle.Top, Height = 22, Text = "Symbol" };
     private readonly ComboBox _sSymbol = new() { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly Label _sSymbolNote = new() { Dock = DockStyle.Top, Height = 38, ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8f) };
+    private readonly Label _sSymbolNote = new() { Dock = DockStyle.Top, Height = 38, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 8f) };
     private readonly Label _sEventsLabel = new() { Dock = DockStyle.Top, Height = 26, Text = "Recent events", TextAlign = ContentAlignment.BottomLeft };
     private readonly ListBox _sEvents = new() { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None };
     private readonly FlowLayoutPanel _sButtons = new() { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft };
@@ -2353,8 +2353,9 @@ public sealed class FloorPlanPage : UserControl
             DeviceState.Disabled => "DISABLED",
             _ => "Normal",
         };
-        _sState.BackColor = state == DeviceState.Normal ? Color.FromArgb(225, 240, 225) : AmxSymbols.StateColor(state).ToDrawingColor(255);
-        _sState.ForeColor = state is DeviceState.Alarm or DeviceState.Disabled ? Color.White : Color.Black;
+        _sState.BackColor = state == DeviceState.Normal ? Theme.NormalState : AmxSymbols.StateColor(state).ToDrawingColor(255);
+        _sState.ForeColor = state is DeviceState.Alarm or DeviceState.Disabled ? Color.White
+                         : state == DeviceState.Normal ? Theme.Text : Color.Black;
 
         _sDetails.Text =
             $"AMX point   N{d.Node + NodeOffsetFor(d)} L{d.Loop} D{d.Address}\n" +

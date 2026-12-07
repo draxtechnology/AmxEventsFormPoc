@@ -15,7 +15,7 @@ public sealed class RemoveFloorsDialog : Form
 {
     private readonly TreeView _tree = new NoDoubleClickTreeView { Dock = DockStyle.Fill, CheckBoxes = true, ShowLines = true, FullRowSelect = true };
     private readonly CheckBox _all = new() { Text = "Select all", AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(8, 0, 0, 0) };
-    private readonly Label _summary = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.DimGray };
+    private readonly Label _summary = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Muted };
     private readonly Button _remove = new() { Text = "Remove...", Dock = DockStyle.Fill, Enabled = false };
     private readonly Dictionary<long, int> _devices;
     private bool _updating;

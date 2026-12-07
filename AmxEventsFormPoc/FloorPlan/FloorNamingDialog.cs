@@ -30,7 +30,7 @@ public sealed class FloorNamingDialog : Form
     private readonly HashSet<string> _existingNames;
     private readonly List<Row> _rows = new();
     private readonly CancellationTokenSource _cts = new();
-    private readonly Label _problem = new() { Dock = DockStyle.Fill, ForeColor = Color.Firebrick, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label _problem = new() { Dock = DockStyle.Fill, ForeColor = Theme.ErrorText, TextAlign = ContentAlignment.MiddleLeft };
     private readonly List<PdfChoice> _files;
 
     // The floors to create, in the order shown, once OK has passed the checks.
@@ -126,7 +126,7 @@ public sealed class FloorNamingDialog : Form
         row.Thumb = new PictureBox
         {
             Location = new Point(32, 5), Size = new Size(ThumbW, ThumbH), SizeMode = PictureBoxSizeMode.Zoom,
-            BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle,
+            BackColor = SystemColors.Window, BorderStyle = BorderStyle.FixedSingle,
         };
         int x = ThumbW + 48;
         var fileLabel = new Label
@@ -136,16 +136,16 @@ public sealed class FloorNamingDialog : Form
         };
         var nameLabel = new Label { Text = "Floor name", Location = new Point(x, 50), AutoSize = true };
         row.Name = new TextBox { Location = new Point(x, 70), Width = 300, PlaceholderText = "e.g. Level 1", Enabled = duplicate == null };
-        row.Hint = new Label { Location = new Point(x, 98), Width = 500, ForeColor = Color.DimGray };
+        row.Hint = new Label { Location = new Point(x, 98), Width = 500, ForeColor = Theme.Muted };
 
         if (duplicate != null)
         {
-            row.Panel.BackColor = Color.Gainsboro;
+            row.Panel.BackColor = Theme.Excluded;
             nameLabel.Visible = false;
             row.Name.Visible = false;
             row.Hint.Location = new Point(x, 50);
             row.Hint.Height = 40;
-            row.Hint.ForeColor = Color.DimGray;
+            row.Hint.ForeColor = Theme.Muted;
             row.Hint.Text = duplicate + "  Not added again.";
         }
 
@@ -153,7 +153,7 @@ public sealed class FloorNamingDialog : Form
         row.Include.CheckedChanged += (_, _) =>
         {
             row.Name.Enabled = row.Include.Checked;
-            row.Panel.BackColor = row.Include.Checked ? SystemColors.Control : Color.Gainsboro;
+            row.Panel.BackColor = row.Include.Checked ? SystemColors.Control : Theme.Excluded;
             row.Name.BackColor = SystemColors.Window;
         };
         // Clicking the preview toggles the page too.
@@ -212,7 +212,7 @@ public sealed class FloorNamingDialog : Form
 
         void Flag(Row r, string message)
         {
-            r.Name.BackColor = Color.MistyRose;
+            r.Name.BackColor = Theme.Invalid;
             if (firstBad == null) { firstBad = r; problem = message; }
         }
 

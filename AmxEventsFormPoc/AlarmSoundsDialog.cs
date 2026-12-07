@@ -61,12 +61,12 @@ public sealed class AlarmSoundsDialog : Form
             grid.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 8, 14, 0) });
             grid.Controls.Add(box);
             grid.Controls.Add(test);
-            grid.Controls.Add(new Label { Text = note, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Color.DimGray, Margin = new Padding(8, 8, 0, 0) });
+            grid.Controls.Add(new Label { Text = note, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Theme.Muted, Margin = new Padding(8, 8, 0, 0) });
         }
 
         var hint = new Label
         {
-            AutoSize = false, Width = 620, Height = 40, ForeColor = Color.DimGray, Margin = new Padding(0, 12, 0, 0),
+            AutoSize = false, Width = 620, Height = 40, ForeColor = Theme.Muted, Margin = new Padding(0, 12, 0, 0),
             Text = "A new fire or pre-alarm always sounds, even after Silence.  These sounds are for the operator: the panel’s own sounders remain the building’s alarm.",
         };
         grid.Controls.Add(hint); grid.SetColumnSpan(hint, 4);
