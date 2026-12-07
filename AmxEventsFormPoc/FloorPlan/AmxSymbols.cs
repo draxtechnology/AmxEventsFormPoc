@@ -48,7 +48,7 @@ public static class AmxSymbols
     public static AmxSymbol Default(PanelDevice d)
     {
         if (AdvancedDevices.Symbol(d) is { } known) return known;
-        if (d.Format == "AMX") return FromAmxName(d.TypeName);
+        if (d.Format == "AMX") return d.TypeSymbol ?? FromAmxName(d.TypeName);
         if (d.HasSounderOutput) return AmxSymbol.SounderBase;
         if (d.HasRelayOutput || d.Channels > 1) return AmxSymbol.Interface;
         return AmxSymbol.Unassigned;

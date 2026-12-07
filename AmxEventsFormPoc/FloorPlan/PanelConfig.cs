@@ -40,8 +40,11 @@ public sealed class PanelDevice
     // The key a chosen symbol is stored under: the device code, per format.
     public string SymbolCode => $"{Format}:{DeviceId}";
     public string CodeText => $"{Format} {DeviceId}";
-    // AMX only: the name of the device's AMX symbol (Symbol.idx), e.g. "Apollo Discovery Small".
-    public string TypeName { get; init; } = "";
+    // AMX only: the name of the device's AMX symbol (Symbol.idx), e.g. "Apollo Discovery Small",
+    // or, where AMX doesn't name it, its type from the site's panel configuration
+    // (FloorPlanPage.FillTypesFrom), with that type's symbol in TypeSymbol.
+    public string TypeName { get; internal set; } = "";
+    public AmxSymbol? TypeSymbol { get; internal set; }
 
     // The device's type by name: an AMX device's symbol name, else from its SKF
     // device code ("" when unknown).

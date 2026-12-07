@@ -1648,7 +1648,66 @@ public sealed class FloorPlanPage : UserControl
     {
         using var dlg = new OpenFileDialog { Filter = PanelConfig.FileFilter, Title = "Import panel configuration" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        if (await LoadConfigAsync(dlg.FileName)) { _repo.SetSetting("ConfigPath", dlg.FileName); ForgetSymbolChoices(); }
+        var path = dlg.FileName;
+        // The device list is an AMX backup's: the panel configuration can fill in the
+        // types AMX doesn't give (devices AMX only shows inside a zone or area), or
+        // replace the list as before.
+        if (_config?.Format == "AMX" && !path.EndsWith(".amx", StringComparison.OrdinalIgnoreCase))
+        {
+            var answer = MessageBox.Show(this,
+                $"The device list is from an AMX backup.\n\nYes: keep it, and give the devices AMX doesn’t name their type from {Path.GetFileName(path)}.\n\nNo: switch the device list to {Path.GetFileName(path)}.",
+                "Import panel configuration", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel) return;
+            if (answer == DialogResult.Yes) { await FillTypesFromAsync(path); return; }
+        }
+        if (await LoadConfigAsync(path))
+        {
+            _repo.SetSetting("ConfigPath", path);
+            _repo.SetSetting(TypesFromSetting, "");
+            ForgetSymbolChoices();
+        }
+    }
+
+    // The panel configuration an AMX device list takes its missing types from.
+    private const string TypesFromSetting = "TypesFromPath";
+
+    private async Task FillTypesFromAsync(string path)
+    {
+        SetStatus("Reading " + Path.GetFileName(path) + "...");
+        PanelConfig panel;
+        try { panel = await Task.Run(() => PanelConfig.Load(path)); }
+        catch (Exception ex) { SetStatus("Could not read the panel configuration: " + ex.Message); return; }
+        int filled = FillTypes(_devices.Values, panel);
+        if (filled == 0)
+        {
+            SetStatus($"No devices without a type matched {Path.GetFileName(path)} by node, loop and address (AMX node offset {_nodeOffset}).");
+            return;
+        }
+        _repo.SetSetting(TypesFromSetting, path);
+        FilterList();
+        RefreshCanvasItems();
+        SetStatus($"{filled:N0} devices given their type from {Path.GetFileName(path)}.");
+    }
+
+    // Gives AMX devices that AMX doesn't name (no symbol of their own, or only a zone,
+    // area or button symbol) their type from the panel configuration, matched on node,
+    // loop and address; the configuration's nodes are the panels' own, so the AMX node
+    // offset is added.  Returns how many were given one.  (Mike, 2026-12-07.)
+    private int FillTypes(IEnumerable<PanelDevice> amxDevices, PanelConfig panel)
+    {
+        var byPoint = new Dictionary<(int, int, int), PanelDevice>();
+        foreach (var p in panel.Devices) byPoint.TryAdd((p.Node + _nodeOffset, p.Loop, p.Address), p);
+        int filled = 0;
+        foreach (var d in amxDevices)
+        {
+            if (d.Format != "AMX" || AmxSymbols.FromAmxName(d.TypeName) != AmxSymbol.Unassigned) continue;
+            if (!byPoint.TryGetValue((d.Node, d.Loop, d.Address), out var p) || p.DeviceName.Length == 0) continue;
+            d.TypeName = p.DeviceName;
+            var symbol = AmxSymbols.Default(p);
+            d.TypeSymbol = symbol == AmxSymbol.Unassigned ? null : symbol;
+            filled++;
+        }
+        return filled;
     }
 
     // After an import the devices show as the import has them: a symbol chosen for a
@@ -1673,6 +1732,15 @@ public sealed class FloorPlanPage : UserControl
         {
             var config = await Task.Run(() => PanelConfig.Load(path));
             var devices = config.Devices.GroupBy(d => d.Key).ToDictionary(g => g.Key, g => g.First());
+            // An AMX device list takes the types AMX doesn't give from the panel
+            // configuration chosen for it before.  Not being able to read that file
+            // just leaves those devices without a type.
+            var typesFrom = config.Format == "AMX" ? _repo.GetSetting(TypesFromSetting) : null;
+            if (!string.IsNullOrEmpty(typesFrom) && File.Exists(typesFrom))
+            {
+                try { FillTypes(devices.Values, await Task.Run(() => PanelConfig.Load(typesFrom))); }
+                catch (Exception ex) { Program.LogError(ex, "reading the panel configuration for device types " + typesFrom); }
+            }
             _config = config;
             _devices = devices;
             RebuildAmxIndex();
@@ -1822,7 +1890,10 @@ public sealed class FloorPlanPage : UserControl
             floorFor[page.Number] = (floor, height);
         }
 
-        // The device list first, so the placements have devices to show.
+        // The device list first, so the placements have devices to show.  A different
+        // backup drops the panel configuration the last one took its missing types from.
+        if (!string.Equals(_repo.GetSetting("ConfigPath"), path, StringComparison.OrdinalIgnoreCase))
+            _repo.SetSetting(TypesFromSetting, "");
         if (await LoadConfigAsync(path)) { _repo.SetSetting("ConfigPath", path); ForgetSymbolChoices(); }
 
         // Placed at the symbol's centre, at the screen scaling the pages were laid out
