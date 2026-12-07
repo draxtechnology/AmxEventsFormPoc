@@ -1572,7 +1572,7 @@ public sealed class FloorPlanPage : UserControl
     {
         _list.Columns.Add("Device", 96);
         _list.Columns.Add("Location", 160);
-        _list.Columns.Add("Zone", 80);
+        // No Zone column: not needed for placing (Mike, 2026-12-07).  Search still finds by zone.
         _list.Columns.Add("Type", 120);
         _list.RetrieveVirtualItem += (_, e) => e.Item = ListItem(_listRows[e.ItemIndex]);
         _list.ItemDrag += (_, e) =>
@@ -1599,7 +1599,7 @@ public sealed class FloorPlanPage : UserControl
 
     private ListViewItem ListItem(PanelDevice d)
     {
-        var item = new ListViewItem(new[] { d.RefText, d.Location, d.Zone > 0 ? $"{d.Zone} {d.ZoneText}" : "", d.DeviceName });
+        var item = new ListViewItem(new[] { d.RefText, d.Location, d.DeviceName });
         if (_placed.ContainsKey(d.Key)) item.ForeColor = Color.Gray; // already on a plan
         if (_states.TryGetValue(d.Key, out var s) && s != DeviceState.Normal)
             item.BackColor = AmxSymbols.StateColor(s).ToDrawingColor(70);
@@ -1648,7 +1648,20 @@ public sealed class FloorPlanPage : UserControl
     {
         using var dlg = new OpenFileDialog { Filter = PanelConfig.FileFilter, Title = "Import panel configuration" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        if (await LoadConfigAsync(dlg.FileName)) _repo.SetSetting("ConfigPath", dlg.FileName);
+        if (await LoadConfigAsync(dlg.FileName)) { _repo.SetSetting("ConfigPath", dlg.FileName); ForgetSymbolChoices(); }
+    }
+
+    // After an import the devices show as the import has them: a symbol chosen for a
+    // device type before (slide-out Symbol box) is forgotten for the types in the new
+    // devices, rather than carried over (Mike, 2026-12-07).  Not on start-up, which
+    // reloads the same configuration and keeps the choices made since.
+    private void ForgetSymbolChoices()
+    {
+        var codes = _devices.Values.Select(d => d.SymbolCode).Distinct().Where(_symbolMap.ContainsKey).ToList();
+        if (codes.Count == 0) return;
+        foreach (var c in codes) _symbolMap.Remove(c);
+        _repo.ForgetSymbols(codes);
+        RefreshCanvasItems();
     }
 
     // Read fully before anything is swapped in: a file that fails part-way leaves the
@@ -1810,7 +1823,7 @@ public sealed class FloorPlanPage : UserControl
         }
 
         // The device list first, so the placements have devices to show.
-        if (await LoadConfigAsync(path)) _repo.SetSetting("ConfigPath", path);
+        if (await LoadConfigAsync(path)) { _repo.SetSetting("ConfigPath", path); ForgetSymbolChoices(); }
 
         // Placed at the symbol's centre, at the screen scaling the pages were laid out
         // at (AmxBackup.DetectScale).  AMX measures y down from the top of the picture,

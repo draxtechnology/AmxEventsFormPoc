@@ -253,6 +253,18 @@ public sealed class FloorPlanRepository : IDisposable
         cmd.ExecuteNonQuery();
     }
 
+    // Forgets the symbols chosen for these device types, so they show as imported.
+    public void ForgetSymbols(IEnumerable<string> codes)
+    {
+        using var tx = _connection.BeginTransaction();
+        using var cmd = _connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "DELETE FROM PlanSymbols WHERE Code = $c";
+        var p = cmd.Parameters.Add("$c", Microsoft.Data.Sqlite.SqliteType.Text);
+        foreach (var c in codes) { p.Value = c; cmd.ExecuteNonQuery(); }
+        tx.Commit();
+    }
+
     // ------------------------------------------------------------------ users
 
     public int CountUsers() => Convert.ToInt32(Scalar("SELECT COUNT(*) FROM PlanUsers"));
