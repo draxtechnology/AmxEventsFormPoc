@@ -149,6 +149,7 @@ public sealed class FloorPlanPage : UserControl
         _canvas.DeviceDropped += OnDeviceDropped;
         _canvas.DeviceMoved += OnDeviceMoved;
         _canvas.DeviceClicked += key => ShowSlideOut(key);
+        _canvas.DeviceDoubleClicked += ShowIsolationBox;
         _canvas.BackgroundClicked += () => HideSlideOut();
         _canvas.ControlClicked += link => { if (link.Control != null) ControlRequested?.Invoke(link.Caption, link.Control); };
         _canvas.LinkClicked += async target =>
@@ -2004,6 +2005,52 @@ public sealed class FloorPlanPage : UserControl
     // An AMX control button was clicked: its caption and actions.  The host decides
     // what happens (MainForm.Controls.cs).
     public event Action<string, IReadOnlyList<int[]>>? ControlRequested;
+
+    // AMX's control action codes for one device (Controls.vld; MainForm.Controls).
+    private const int DisableDeviceAction = 108, EnableDeviceAction = 109;
+
+    // Double-clicking a device on the plan opens AMX's isolation box: Disable Input,
+    // Enable Input, Close (Mike's AMX screenshot, 2026-12-07).  A choice goes the same
+    // way as an AMX control button (ControlRequested), so demo mode acts it out and
+    // live says sending to panels isn't switched on yet.
+    private void ShowIsolationBox(string key)
+    {
+        if (!_devices.TryGetValue(key, out var d)) return;
+        int node = d.Node + NodeOffsetFor(d);
+        string point = $"{node}-{d.Loop}-{d.Address}";
+        int? action = null;
+
+        using var box = new Form
+        {
+            Text = "Isolation - " + point,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false,
+            BackColor = Color.FromArgb(0xC0, 0xC0, 0x00),   // AMX's olive
+            AutoScaleMode = AutoScaleMode.Dpi,
+            ClientSize = new Size(300, 210),
+            Font = new Font("Segoe UI", 11f),
+        };
+        Button Make(string text, int y, int width) => new()
+        {
+            Text = text, Width = width, Height = 40, Top = y, Left = (300 - width) / 2,
+            BackColor = SystemColors.Control, UseVisualStyleBackColor = true,
+        };
+        var disable = Make("Disable Input", 18, 240);
+        var enable = Make("Enable Input", 70, 240);
+        var line = new Label { Top = 124, Left = 30, Width = 240, Height = 2, BorderStyle = BorderStyle.Fixed3D };
+        var close = Make("Close", 146, 120);
+        disable.Click += (_, _) => { action = DisableDeviceAction; box.Close(); };
+        enable.Click += (_, _) => { action = EnableDeviceAction; box.Close(); };
+        close.Click += (_, _) => box.Close();
+        box.CancelButton = close;
+        box.Controls.AddRange(new Control[] { disable, enable, line, close });
+        box.ShowDialog(FindForm());
+
+        if (action is { } a)
+            ControlRequested?.Invoke((a == DisableDeviceAction ? "Disable Input " : "Enable Input ") + point,
+                new[] { new[] { a, node, d.Loop, d.Address } });
+    }
 
     // A device's name for a control's confirm box: its location, else its AMX point.
     public string Describe(int node, int loop, int address) =>
