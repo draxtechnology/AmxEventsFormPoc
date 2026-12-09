@@ -29,8 +29,6 @@ public sealed class FloorPlanPage : UserControl
     // Test alarms carry this as their panel, so they are easy to tell apart and to clear.
     public const string TestPanel = "Test";
 
-    private static readonly SKColor Ink = new(70, 70, 70);
-
     private readonly FloorPlanRepository _repo;
     // Who's logged on: viewing needs nobody, changing the plan needs an Engineer.
     private readonly PlanAccess _access;
@@ -982,6 +980,12 @@ public sealed class FloorPlanPage : UserControl
     // Returns false if the floor couldn't be shown (the reason is in the status bar).
     // Never throws: its callers are UI event handlers, where an exception would end
     // the app.
+    // View > Theme > Dark plans changed: draw the floor shown again in the new colours.
+    public void RedrawPlan()
+    {
+        if (_floor != null) _ = ShowFloorAsync(_floor);
+    }
+
     private async Task<bool> ShowFloorAsync(PlanFloor floor)
     {
         try
@@ -1013,7 +1017,7 @@ public sealed class FloorPlanPage : UserControl
             : plan.Extents;
         SKPicture picture;
         _recording.Add(plan);
-        try { picture = await Task.Run(() => plan.Record(floor.HiddenLayers, crop, Ink)); }
+        try { picture = await Task.Run(() => plan.Record(floor.HiddenLayers, crop, Theme.PlanInk)); }
         finally { _recording.Remove(plan); }
         var recordMs = sw.ElapsedMilliseconds;
         if (ticket != _showTicket) { picture.Dispose(); return false; }
@@ -1028,6 +1032,7 @@ public sealed class FloorPlanPage : UserControl
         _plan = plan;
         _repo.SetSetting("FloorId", floor.Id.ToString());
         if (listed != null && _floorBox.SelectedItem != listed) _floorBox.SelectedItem = listed;
+        _canvas.FlipPicture = Theme.PlansDark && plan is not DwgPlan;
         _canvas.SetPlan(picture, crop ?? plan.Extents);
         UpdateGridButton();
         RefreshCanvasItems();

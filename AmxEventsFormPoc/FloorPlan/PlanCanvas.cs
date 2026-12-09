@@ -117,6 +117,11 @@ public sealed class PlanCanvas : Control
 
     // ------------------------------------------------------------------ public
 
+    // Set before SetPlan: the picture is a PDF or image to flip for dark plans
+    // (a DWG is recorded in light ink instead and drawn as it is).
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool FlipPicture { get; set; }
+
     public void SetPlan(SKPicture? picture, SKRect content)
     {
         _picture?.Dispose();
@@ -370,10 +375,16 @@ public sealed class PlanCanvas : Control
         c.Translate(Width / 2f, Height / 2f);
         c.Scale(_scale, -_scale);
         c.Translate(-_cx, -_cy);
-        // The drawing itself stays white in dark mode: only the area round it darkens.
-        using (var paper = new SKPaint { Color = SKColors.White })
+        // White paper, or dark paper with dark plans (View > Theme > Dark plans).
+        using (var paper = new SKPaint { Color = Theme.PlanPaper })
             c.DrawRect(_content, paper);
-        c.DrawPicture(_picture);
+        if (FlipPicture)
+        {
+            using var flip = Theme.CreatePlanFlip();
+            using var paint = new SKPaint { ColorFilter = flip };
+            c.DrawPicture(_picture, paint);
+        }
+        else c.DrawPicture(_picture);
         _planCache?.Dispose();
         _planCache = surface.Snapshot();
         _cacheView = (_scale, _cx, _cy, Width, Height);

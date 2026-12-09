@@ -61,6 +61,23 @@ public partial class MainForm
             item.Click += (_, _) => ChooseTheme(choice);
             menu.DropDownItems.Add(item);
         }
+        // Dark plans: the floor plans dark too, not just the area round them.  Off by
+        // default; only in the dark theme; takes effect at once.
+        menu.DropDownItems.Add(new ToolStripSeparator());
+        var plans = new ToolStripMenuItem("Dark &plans") { Checked = Theme.DarkPlansChosen, Enabled = Theme.Dark, CheckOnClick = true };
+        if (!Theme.Dark) plans.ToolTipText = "Dark plans need the dark theme.";
+        plans.Click += (_, _) =>
+        {
+            try { Theme.SaveDarkPlans(plans.Checked); }
+            catch (System.Exception ex)
+            {
+                plans.Checked = Theme.DarkPlansChosen;
+                MessageBox.Show(this, "Couldn’t save the setting: " + ex.Message, "Theme", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _planPage.RedrawPlan();
+        };
+        menu.DropDownItems.Add(plans);
         return menu;
     }
 
