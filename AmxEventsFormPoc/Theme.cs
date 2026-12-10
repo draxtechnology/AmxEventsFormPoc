@@ -12,15 +12,13 @@ public enum ThemeChoice { Light, Dark, FollowWindows }
 // %LOCALAPPDATA%\AmxEventsFormPoc\theme.txt, read before the first window opens.
 // The standard controls follow Windows Forms' own dark mode (.NET 10
 // Application.SetColorMode); the colours the app sets by hand come from here.
-// Alarm, pre-alarm, fault and disabled colours are the same in both, as in AMX.  The
-// floor plans stay white unless View > Theme > Dark plans is ticked (darkplans.txt,
-// also per PC): then a DWG is drawn in light ink on a dark page, and a PDF or picture
-// has its brightness flipped with its colours kept.
+// Alarm, pre-alarm, fault and disabled colours are the same in both, as in AMX.  In
+// dark mode the floor plans go dark too: a DWG is drawn in light ink on a dark page,
+// and a PDF or picture has its brightness flipped with its colours kept (Mike).
 public static class Theme
 {
     private static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmxEventsFormPoc", "theme.txt");
-    private static readonly string DarkPlansPath = Path.Combine(Path.GetDirectoryName(FilePath)!, "darkplans.txt");
 
     public static ThemeChoice Choice { get; private set; } = ThemeChoice.Light;
     public static bool Dark { get; private set; }
@@ -33,8 +31,6 @@ public static class Theme
             if (File.Exists(FilePath) && Enum.TryParse<ThemeChoice>(File.ReadAllText(FilePath).Trim(), out var c)) Choice = c;
         }
         catch { }   // unreadable: light, as before there was a choice
-        try { DarkPlansChosen = File.Exists(DarkPlansPath) && File.ReadAllText(DarkPlansPath).Trim() == "1"; }
-        catch { }   // unreadable: white plans, as before there was a choice
 #pragma warning disable WFO5001 // dark mode is marked experimental in Windows Forms
         Application.SetColorMode(Choice switch
         {
@@ -53,17 +49,8 @@ public static class Theme
         File.WriteAllText(FilePath, choice.ToString());
     }
 
-    // Dark plans: off by default, so a site whose plans don't suit it stays on white
-    // while the rest of the app is dark.  Only takes effect in the dark theme.
-    public static bool DarkPlansChosen { get; private set; }
-    public static bool PlansDark => Dark && DarkPlansChosen;
-
-    public static void SaveDarkPlans(bool on)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(DarkPlansPath)!);
-        File.WriteAllText(DarkPlansPath, on ? "1" : "0");
-        DarkPlansChosen = on;
-    }
+    // The floor plans follow the theme: dark in dark mode.
+    public static bool PlansDark => Dark;
 
     private static Color Pick(Color light, Color dark) => Dark ? dark : light;
 

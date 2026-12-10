@@ -980,12 +980,6 @@ public sealed class FloorPlanPage : UserControl
     // Returns false if the floor couldn't be shown (the reason is in the status bar).
     // Never throws: its callers are UI event handlers, where an exception would end
     // the app.
-    // View > Theme > Dark plans changed: draw the floor shown again in the new colours.
-    public void RedrawPlan()
-    {
-        if (_floor != null) _ = ShowFloorAsync(_floor);
-    }
-
     private async Task<bool> ShowFloorAsync(PlanFloor floor)
     {
         try
